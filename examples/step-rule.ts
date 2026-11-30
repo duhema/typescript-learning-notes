@@ -3,7 +3,7 @@ export type StepRule =
   | { type: 'checked'; checked: boolean; selector?: string }
   | { type: 'radio'; name: string }
   | { type: 'input'; pattern: RegExp; selector?: string }
-  | { type: 'and' | 'or'; rules: readonly [StepRule, ...StepRule[]] };
+  | { type: 'and' | 'or'; rules: readonly [StepRule, StepRule, ...StepRule[]] };
 
 const findControl = (scope: Element | null, selector?: string): Element | null => {
   if (scope === null || selector === undefined || scope.matches(selector)) {
