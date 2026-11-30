@@ -12,6 +12,9 @@ const findControl = (scope: Element | null, selector?: string): Element | null =
   return scope.querySelector(selector);
 };
 
+const isCheckable = (control: EventTarget | null): control is HTMLInputElement =>
+  control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio');
+
 export const bindStepRule = (
   rule: StepRule | undefined,
   scopeSelector: string | undefined,
@@ -47,9 +50,7 @@ export const bindStepRule = (
       }
       case 'checked': {
         const input = findControl(scope, item.selector);
-        return input instanceof HTMLInputElement
-          && (input.type === 'checkbox' || input.type === 'radio')
-          && input.checked === item.checked;
+        return isCheckable(input) && input.checked === item.checked;
       }
       case 'input': {
         const input = findControl(scope, item.selector);
@@ -58,23 +59,43 @@ export const bindStepRule = (
     }
   };
 
-  const updateButton = (event?: Event): void => {
-    const scope = scopeSelector ? document.querySelector(scopeSelector) : null;
-    if (rule !== undefined && event?.type === 'click') {
-      const path = event.composedPath();
-      if (!path.includes(button)) {
-        rememberClick(rule, scope, path);
-      }
-    }
-    const enabled = rule === undefined || matchesRule(rule, scope);
+  const getScope = (): Element | null =>
+    scopeSelector ? document.querySelector(scopeSelector) : null;
+
+  const updateButton = (): void => {
+    const enabled = rule === undefined || matchesRule(rule, getScope());
     button.disabled = !enabled;
     button.style.backgroundColor = enabled ? 'rgb(88 161 255)' : 'gray';
   };
 
   if (rule !== undefined) {
-    document.addEventListener('click', updateButton, { signal, capture: true });
-    document.addEventListener('input', updateButton, { signal });
-    document.addEventListener('change', updateButton, { signal });
+    let refreshTimer: number | undefined;
+    const handleEvent = (event: Event): void => {
+      // 合并一次操作触发的多个事件，在页面处理和浏览器默认动作结束后再核对一次。
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(updateButton, 0);
+      if (event.type === 'reset') {
+        return;
+      }
+
+      if (event.type === 'click') {
+        const path = event.composedPath();
+        if (!path.includes(button)) {
+          rememberClick(rule, getScope(), path);
+          // 此时勾选状态仍可能被 preventDefault() 撤销。成功的选择会触发 input / change。
+          if (rule.type !== 'click' && isCheckable(event.target)) {
+            return;
+          }
+        }
+      }
+      updateButton();
+    };
+
+    const options = { signal, capture: true };
+    for (const type of ['click', 'input', 'change', 'reset']) {
+      document.addEventListener(type, handleEvent, options);
+    }
+    signal.addEventListener('abort', () => window.clearTimeout(refreshTimer), { once: true });
   }
   updateButton();
 };
