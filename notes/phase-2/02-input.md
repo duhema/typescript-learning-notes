@@ -1,21 +1,17 @@
-# 任务 2 · 第 5 步文本合格后，按「次へ」进入第 6 步
+# 任务 2 · 文本、单选与复选达标后，按「次へ」继续
 
-第 5 步的操作分两次。先在这一项原本指向的文本框输入合格内容，观察「次へ」从禁用变为可点，此时仍停在第 5 步。再点一次「次へ」，才进入第 6 步。
+第 5 步输入文字，第 6、7、8 步依次选颜色、字体、印刷方式。每步只查自己的规则。自己的条件成立，按钮亮，用户再点「次へ」才前进。
 
-本篇接着已经能走到第 5 步的引导项目操作。`index.ts` 里应已有 `bindProgress` 和「次へ」的点击监听。下面直接给出本步的配置和一份完整的 `step-progress.ts`。每道练习都可跳过。做 JavaScript 练习时，在空白标签页的控制台一次只运行一题，换题前刷新空白页。TypeScript 练习放在项目目录之外的独立草稿里。
+已经接好 `bindProgress` 的项目，按第 1～4 节核对并做第 5 节验收。若手里是截图原版或带 `LegacyStep` 的上一版，从第 1 节开始做，验收前完成文末的接入步骤。这一篇包含所需的代码副本。每道练习都在空白标签页的控制台或项目外的 TypeScript 草稿中做，可以全部跳过。
 
-## 1. 在 `tips.ts` 的 `id: 5` 里，用两行替换一行
+## 1. 给 `tips.ts` 中的第 5 步配置文本规则
 
-1. 打开 `tips.ts`，搜 `id: 5,`。确认自己所在的对象指向照片里 `id` 为 `InputName_01a_01` 的文本框。该步原有的 `selector` 整行照原样保留。
-2. 截图中第 5 步已有 `stepButtonEnable: true,`，还没有 `rule`。选中**这个对象内**的 `stepButtonEnable: true,` 整行，用下面两行替换。两行均与 `id` 同级。已经照上一版改过时，直接核对最终两行即可。
-3. 保存并检查 `id: 5` 里 `rule` 与 `advanceOn` 各出现一次。第 4 步继续用它自己的 `ruleMatch`。如果此时编辑器标出 `input` 类型错误，完成第 2 节后再一起编译。
+搜 `id: 5,`。保留指向原文本框的 `selector` 整行。在这个对象里，把 `stepButtonEnable: true,` 换成下面两行。已有 `rule` 和 `advanceOn` 时直接核对，避免在同一对象里写两次。
 
 ```ts
 rule: { type: 'input', pattern: /^(?=.*\S).{1,10}$/ },
 advanceOn: 'nextButton',
 ```
-
-示例正则要求 1～10 个 UTF-16 编码单元，至少有一个非空白字符。`^` 和 `$` 约束整个值，`(?=.*\S)` 排除纯空白。普通汉字通常占一个单位，部分 emoji 占两个。照片里的 `maxlength="10"` 限制输入长度，按钮仍需根据此刻的 `value` 判断空值、纯空格等情况。若实际业务另有格式，只改本步的 `pattern`。
 
 > **练习 1 · 用空串、空格和长度边界验正则**
 >
@@ -27,114 +23,128 @@ advanceOn: 'nextButton',
 >
 > **要求**　运行前先标出哪些值能通过。按顺序应是 `[false, false, true, true, false]`。再自己加一个含空格也含文字的值，验证它的结果。
 
-## 2. 把本篇的 `step-progress.ts` 复制到项目里
+这里按照片上的 `maxlength="10"` 写示例规则，允许 1～10 个 UTF-16 单元，且至少有一个非空白字符。普通汉字通常占一个单元，有些 emoji 占两个。需要验证特定业务格式时，只改本步骤的 `pattern`。
 
-### 2.1 复制整个文件
+## 2. 保存本篇自己的 `step-progress.ts`
 
-1. 在你做第 5 步的项目里找到 `tips.ts`。在同一文件夹打开 `step-progress.ts`。如果还没有这个文件，就用这个名字新建一个。
-2. 新建文件时，将下面整个代码块复制进去并保存。从第一行 `export type StepRule =` 一直复制到最后一个 `}`。这份代码完整保存在输入篇里，可以直接从这里复制。
-3. 如果项目里已经有这个文件，先对照。内容相同就跳过粘贴。若文件里有自己的修改，按下文核对 `StepRule` 里的 `input` 类型，以及 `switch (item.type)` 里的 `case 'input'`，将缺少的部分从下面这份代码复制到对应位置。
+打开 `tips.ts` 同一目录里的 `step-progress.ts`。没有就新建，已有旧教学版本就将文件内容整体替换成下面这一段。如果已复制过相同的版本，直接进入第 3 节。
 
 ```ts
 export type StepRule =
   | { type: 'click'; target?: string }
-  | { type: 'input'; target?: string; pattern: RegExp }
-  | { type: 'and' | 'or'; rules: readonly [StepRule, StepRule, ...StepRule[]] };
-
-export type StepProgress =
-  | { advanceOn: 'nextButton'; rule?: StepRule }
-  | { advanceOn: 'ruleMatch'; rule: StepRule };
-
-type UpdateReason = 'enter' | 'refresh' | 'action';
+  | { type: 'input'; pattern: RegExp; target?: string }
+  | { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string }
+  | { type: 'and' | 'or'; rules: StepRule[] };
 
 export function observeStepRule(
   rule: StepRule | undefined,
   getStepTarget: () => HTMLElement | null,
   signal: AbortSignal,
-  report: (matched: boolean, reason: UpdateReason) => void,
+  report: (matched: boolean, userAction: boolean) => void,
 ): () => boolean {
-  let timer: number | undefined;
-  let actionPending = false;
+  if (!rule) return () => true;
 
-  function listen(type: string, handler: (event: Event) => void): void {
-    document.addEventListener(type, handler, { capture: true, signal });
+  function listen(type: string, handler: (event: Event) => void, capture = false): void {
+    window.addEventListener(type, handler, { capture, signal });
   }
 
-  // 先报告当前状态。等页面处理完本轮事件，再复查并报告这次操作的结果。
-  function refresh(action: boolean): void {
-    report(read(), 'refresh');
-    actionPending ||= action;
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      if (signal.aborted) return;
-      const reason = actionPending ? 'action' : 'refresh';
-      actionPending = false;
-      report(read(), reason);
-    }, 0);
+  function publish(matched: boolean, userAction: boolean): void {
+    lastMatched = matched;
+    report(matched, userAction);
   }
 
-  function compile(item: StepRule): () => boolean {
+  // click 时页面也可能改 DOM，reset 时浏览器还没还原值。这两处要读事件处理后的状态。
+  function afterEvent(userAction: boolean): void {
+    requestAnimationFrame(() => {
+      if (!signal.aborted) publish(read(), userAction);
+    });
+  }
+
+  function watch(item: StepRule): () => boolean {
     if ('rules' in item) {
-      const children = item.rules.map(compile);
+      if (item.rules.length < 2) return () => false;
+      const checks = item.rules.map(watch);
       return item.type === 'and'
-        ? () => children.every(test => test())
-        : () => children.some(test => test());
+        ? () => checks.every(check => check())
+        : () => checks.some(check => check());
     }
-    const control = (): HTMLElement | null => item.target === undefined
+
+    const target = (): HTMLElement | null => item.target === undefined
       ? getStepTarget()
       : document.querySelector<HTMLElement>(item.target);
 
-    switch (item.type) {
-      case 'click': {
-        let clicked = false;
-        listen('click', event => {
-          const target = control();
-          if (target !== null && event.composedPath().includes(target)) {
-            clicked = true;
-            refresh(true);
-          }
-        });
-        return () => clicked;
-      }
-      case 'input': {
-        let composing: EventTarget | null = null;
-        listen('input', event => {
-          const input = control();
-          if (!(input instanceof HTMLInputElement) || event.target !== input) return;
-          if (event instanceof InputEvent && event.isComposing) composing = input;
-          refresh(composing !== input);
-        });
-        listen('compositionstart', event => {
-          if (event.target !== control()) return;
-          composing = event.target;
-          refresh(false);
-        });
-        listen('compositionend', event => {
-          if (event.target !== control()) return;
-          composing = null;
-          refresh(true);
-        });
-        listen('reset', event => {
-          const input = control();
-          if (input instanceof HTMLInputElement && event.target === input.form) refresh(false);
-        });
-        return () => {
-          const input = control();
-          return input instanceof HTMLInputElement && input !== composing
-            && input.value.search(item.pattern) !== -1;
-        };
-      }
+    if (item.type === 'click') {
+      let clicked = false;
+      listen('click', event => {
+        const element = target();
+        if (!element || !event.composedPath().includes(element)) return;
+        clicked = true;
+        afterEvent(true);
+      }, true);
+      return () => clicked;
     }
+
+    if (item.type === 'input') {
+      let composing: EventTarget | null = null;
+      listen('compositionstart', event => {
+        if (event.target !== target()) return;
+        composing = event.target;
+        publish(read(), false);
+      });
+      listen('compositionend', event => {
+        if (event.target !== target()) return;
+        composing = null;
+        publish(read(), true);
+      });
+      listen('input', event => {
+        if (event.target !== target()) return;
+        if (event instanceof InputEvent && event.isComposing) composing = event.target;
+        publish(read(), composing !== event.target);
+      });
+      return () => {
+        const input = target();
+        return input instanceof HTMLInputElement && input !== composing
+          && input.type !== 'radio' && input.type !== 'checkbox'
+          && input.value.search(item.pattern) !== -1;
+      };
+    }
+
+    const inputs = (): HTMLInputElement[] => {
+      const scope = target();
+      if (!scope) return [];
+      const fields = scope instanceof HTMLInputElement
+        ? [scope]
+        : Array.from(scope.querySelectorAll('input'));
+      return fields.filter(field => field.type === item.type
+        && (item.name === undefined || field.name === item.name));
+    };
+
+    listen('change', event => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || field.type !== item.type) return;
+      const group = inputs();
+      if (group.includes(field)) {
+        publish(read(), true);
+      } else if (field.type === 'radio' && field.name !== ''
+        && group.some(input => input.form === field.form && input.name === field.name)) {
+        // 同一表单中的另一颗 radio 也可能取消当前目标的选中状态。
+        const matched = read();
+        publish(matched, matched !== lastMatched);
+      }
+    });
+
+    return () => {
+      const options = inputs().filter(input => input.value !== '');
+      return options.length > 0 && options.some(input => input.checked) === (item.checked ?? true);
+    };
   }
 
-  const read = rule === undefined ? () => true : compile(rule);
-  signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
-  report(read(), 'enter');
+  const read = watch(rule);
+  let lastMatched = read();
+  listen('reset', () => afterEvent(false), true);
   return read;
 }
 ```
-
-**核对输入类型。** 在刚保存的文件顶部找到 `export type StepRule =`。紧跟 `click` 类型的下一行应含有 `type: 'input'` 和 `pattern: RegExp`。这就是第 1 节能在 `tips.ts` 配置输入正则的原因。
 
 > **练习 2 · 让输入规则必须带正则**
 >
@@ -146,96 +156,381 @@ export function observeStepRule(
 >
 > **要求**　只改最后一行，让输入规则通过类型检查，正则要求恰好两个数字。应能接受 `'12'`，拒绝 `'123'`。
 
-### 2.2 核对打字、删除和粘贴时会发生什么
+在 `if (item.type === 'input')` 里找到 `listen('input', ...)`。打字、删除、粘贴都会触发 `input`。日文输入法还在组词时，本输入项暂时不通过，提交后再判断。每次验证都读当前 `.value`，因此清空和预填都能按同一个正则判定。
 
-在刚才的完整代码里搜 `case 'input': {`。下面几行 `listen(...)` 已经写在文件中。可以按这张表对照它们各自处理的操作。
+## 3. 分别修改第 6、7、8 步的单选组
 
-| 何时复查 | 第 5 步应出现什么 |
-| --- | --- |
-| 首次进入 | 读取已有值。预填内容合格时按钮马上可点，步骤仍为 5。 |
-| 打字、粘贴、删除产生 `input` | 用新值复查，允许按钮从可点变回禁用。 |
-| 输入法开始或结束组字 | `compositionstart` 后先禁用，`compositionend` 后按已确认的文字复查。 |
-| 表单触发 `reset` | 浏览器恢复默认值后再读一次，与默认值对应的按钮状态一致。 |
-
-> **练习 3 · 区别改值和收到 input 事件**
->
-> ```js
-> const field = document.createElement('input');
-> const seen = [];
-> field.addEventListener('input', () => seen.push(field.value));
-> field.value = '山田';
-> console.log(seen.length);
-> // 在这里派发一次 input 事件
-> console.log(seen.join(','));
-> ```
->
-> **要求**　只在注释处增加 `field.dispatchEvent(new Event('input'));`。第一处输出仍为 `0`，第二处才输出 `山田`。
-
-**核对读取当前值的位置。** 刚复制的 `case 'input'` 末尾已经含有下面的返回函数。它每次被调用都重新取控件、读取当前 `value`，并检查输入法是否还在组字。看到它**一次**即可。
+1. 在 `tips.ts` 搜 `id: 6,`。找到这项里的 `rule: {`，在这个左花括号的后面加入下面一行。
+2. 把同一 `rule` 里的 `radioSelector` 改成 `name`，保留原字符串和 `checked: true`。把该步骤的 `stepButtonEnable: true,` 换成 `advanceOn: 'nextButton',`。
+3. 在 `id: 7,` 和 `id: 8,` 各自执行一次。三个对象里的 `name` 取各自原来的值，`selector` 逐行保留。旧字段已经换过时，直接核对最终配置。
 
 ```ts
-return () => {
-  const input = control();
-  return input instanceof HTMLInputElement && input !== composing
-    && input.value.search(item.pattern) !== -1;
+type: 'radio',
+```
+
+> **练习 3 · 识别默认勾选的空值项**
+>
+> ```js
+> const group = [
+>   { value: '', checked: true },
+>   { value: 'red', checked: false },
+> ];
+> const valid = () => group.some(option => option.checked && option.value !== '');
+> console.log(valid());
+> group[0].checked = false;
+> group[1].checked = true;
+> console.log(valid());
+> ```
+>
+> **要求**　先预测两次输出，再运行核对，应依次为 `false` 和 `true`。把选中状态切回第一项，第三次调用 `valid()` 应返回 `false`。
+
+截图中 `checked=""` 是布尔属性，表示默认勾选。当前状态要读 `input.checked`。默认项 `value=""`，其他可选项有非空 `value`。第 6 步会在自己的目标内按类型和 `name` 找到选项，再检查是否至少有一个有效选项**现在已选中**。切到第 7 步时改查字体组。如果某步指定的是单个 radio，改选同组另一项时会复查这个 radio。它本来就没选中、这次也没变时，自动步骤会停在原处。
+
+### 给一个实际的复选框步骤写规则
+
+只有当步骤原有的 `selector` 指向一个复选框，或指向这一组复选框的容器时，才在那个步骤的对象里写下面两行。当前颜色、字体、印刷方式仍按上一段分别配置为 radio。若目标容器内有多组 checkbox，在这条 `rule` 内补 `name`，填本组真实的 HTML `name` 字符串。
+
+```ts
+rule: { type: 'checkbox' },
+advanceOn: 'nextButton',
+```
+
+> **练习 4 · 取消一个选项后，按钮还能不能点**
+>
+> ```js
+> const a = { value: 'a', checked: false };
+> const b = { value: 'b', checked: false };
+> const options = [a, b];
+> const canContinue = () => options.some(option => option.value !== '' && option.checked);
+> const result = [canContinue()];
+> for (const option of [a, b, a, b]) {
+>   option.checked = !option.checked;
+>   result.push(canContinue());
+> }
+> console.log(result);
+> ```
+>
+> **要求**　依次对应选中 0、1、2、1、0 个有效选项。输出应为 `[false, true, true, true, false]`。增加一个已勾选但 `value` 为空的对象，再运行，结果应相同。
+
+组选项数量用“至少一个”判断。单独指定一个有效 checkbox 时，`checked: true` 要求勾上，`checked: false` 要求取消勾选。若给整组写 `checked: false`，表示本组存在有效选项且其中零个被勾选。实际业务要求至少选一项的组使用默认值 `true`。
+
+## 4. 只有同一步明确要求多个条件时才组合
+
+第 5～8 步都只写自己的单条 `rule`。下例专供一个**明确要求输入 OK 并勾选一项**的演示步骤。可在测试副本里把该步的 `rule` 和 `advanceOn` 换成下面这段。该步原有的 `selector` 指向演示文本框，`#demo-options` 是测试页里另一个复选组容器的 ID。它只出现在第二个子条件的 `target` 里。
+
+```ts
+rule: {
+  type: 'and',
+  rules: [
+    { type: 'input', pattern: /^OK$/ },
+    { type: 'checkbox', target: '#demo-options' },
+  ],
+},
+advanceOn: 'nextButton',
+```
+
+> **练习 5 · 同一组复选框与两个独立条件**
+>
+> ```js
+> const textOK = true;
+> const options = [false, false];
+> const checks = [textOK, options.some(Boolean)];
+> console.log(checks.every(Boolean), checks.some(Boolean));
+> ```
+>
+> **要求**　第一次应为 `false true`。把两个选项改成 `[false, true]` 后应为 `true true`。在正文的测试配置中把 `and` 改成 `or`，达标方式就从两条都满足变成任一条满足。
+
+组合内至少写两条规则。`and` 检查全部，`or` 检查任一。子规则省略 `target` 时使用本步原有目标，填了 `target` 时按它在文档中查找该条件的元素。组内有两个 checkbox 但只要求任选一项，使用第 3 节的一条 `checkbox` 规则即可。
+
+## 5. 在页面上逐项验收
+
+保存并按项目原来的方式编译。若 `index.ts` 还在调用 `buttonValidation` 或步骤类型仍叫 `LegacyStep`，先执行下方的“从原代码接入”。
+
+| 当前步骤 | 实际操作 | 预期结果 |
+| --- | --- | --- |
+| 5 · 文本 | 空值进入 → 输入三个空格 → 粘贴 `山田` → 删光 | 禁用 → 禁用 → 启用 → 禁用，全程停在第 5 步 |
+| 5 · 预填 | 进入前已有合格值，随后点一次「次へ」 | 进入时已启用，点击后才到 6 |
+| 6 · 颜色 | 勾选默认空值项 → 选真实颜色 → 换回空值项 → 再选颜色 | 禁用 → 启用 → 禁用 → 启用 |
+| 7、8 · 字体、印刷方式 | 进入只有默认空值项的下一组，再选本组有效选项 | 每步重新判断，在前一组做过的选择不会点亮本步按钮 |
+| 复选框测试步骤 | 有效项数从 0 → 1 → 2 → 1 → 0 | 禁用 → 启用 → 启用 → 启用 → 禁用，选择本身不切步 |
+| 组合测试步骤 | 文本合格、复选未选 → 再勾一项 | `and` 从禁用到启用。`or` 在文本合格时已启用 |
+| 离开后 | 进入下一步，再操作上一步的控件 | 新步骤按钮仍按新规则显示 |
+
+## 从原代码接入（已有新版 `bindProgress` 时跳过）
+
+以下是本篇的独立接入副本。如果你从截图里的 `tips.ts`、`index.ts` 开始，请按 A、B、C 的顺序做完，再返回第 5 节验收。
+
+## A. 在 `tips.ts` 统一配置所有现有步骤
+
+### A.1 定义一个 `Steps` 类型
+
+截图原版的步骤类型在 `index.ts` 顶部。搜 `type Steps = {`，删除这段类型到配对的 `};`。保留 `const initialize =` 及以下内容。
+
+回到 `tips.ts`，找到 `const tips = {`。在它上面放下面这段。若已照旧笔记改过，删除原来的规则类型导入、旧的 `StepRule`、`LegacyStep` 和原 `export type Steps` 声明，用这段替换。其他项目导入照常保留。
+
+```ts
+import type { StepRule } from './step-progress';
+
+export type Steps = {
+  id: number;
+  title: string;
+  message: string;
+  selector?: string;
+  maskEnable: boolean;
+  spotlightEnable: boolean;
+  isbubbleOnLeft?: boolean;
+  isbubbleOnRight?: boolean;
+  isbubbleOnAbove?: boolean;
+  isbubbleOnBelow?: boolean;
+  advanceOn: 'nextButton' | 'ruleMatch';
+  rule?: StepRule;
 };
 ```
 
-> **练习 4 · 让读取函数能看到清空后的值**
+> **练习 6 · 区分类型和实际要调用的函数**
 >
-> ```js
-> const field = document.createElement('input');
-> field.value = '山田';
-> const snapshot = field.value;
-> const read = () => snapshot.length > 0;
-> console.log(read());
-> field.value = '';
-> console.log(read());
+> ```ts
+> // 在独立草稿的 model.ts 中
+> export type Mode = 'nextButton' | 'ruleMatch';
+>
+> // 在同一草稿目录的 view.ts 中
+> import type { Mode } from './model';
+> const mode: Mode = 'nextButton';
 > ```
 >
-> **要求**　只改 `read` 函数，让两次结果依次是 `true` 和 `false`。两次调用之间没有事件，区别来自函数读取的值。
+> **要求**　把最后一行的 `'nextButton'` 改成 `'next'`，应出现类型错误。再改成 `'ruleMatch'`，错误应消失。
 
-## 3. 回 `index.ts` 核对按钮启用和进入第 6 步的两处判断
+### A.2 给 `steps` 数组加类型检查
 
-**第一处。** 搜 `if (step.advanceOn === 'nextButton') {`。它位于点击篇已加好的 `bindProgress`。这一分支只有 `setNextEnabled(matched);`，因此第 5 步收到合格的输入只会启用「次へ」。
-
-**第二处。** 搜 `stepButton.addEventListener('click'`。整个 `index.ts` 应只找到点击篇底部已替换的那一处。在这个监听中找到下面三行，它们位于 `if (readCurrentRule) {` 内部。通过后才会运行更下方的 `proceedToStep(currentStep + 1);`。这两处都是核对，无需再注册监听。
+在 `tips.ts` 搜 `id: 99,`。向下找到最后一个步骤的 `},`，再下一行的 `],` 结束整个 `steps` 数组。只把这个 `],` 换成下面一行。已经相同就继续。保存后，编辑器会标出还需要迁移的步骤。
 
 ```ts
-const matched = readCurrentRule();
-setNextEnabled(matched);
-if (!matched) return;
+] satisfies Steps[],
 ```
 
-> **练习 5 · 按钮亮了以后，文本又被清空**
+> **练习 7 · 找出模式拼写错误**
 >
-> ```js
-> const field = document.createElement('input');
-> const next = document.createElement('button');
-> let step = 5;
-> field.value = '山田';
-> next.disabled = false;
-> next.addEventListener('click', () => {
->   // 在这里复查
->   step++;
-> });
-> field.value = '';
-> next.click();
-> console.log(step, next.disabled);
+> ```ts
+> type Setting = { advanceOn: 'nextButton' | 'ruleMatch' };
+> const steps = [
+>   { advanceOn: 'nextbutton' },
+> ] satisfies Setting[];
 > ```
 >
-> **要求**　在注释处读 `field.value`。空串时禁用按钮并提前返回，使结果为 `5 true`。再把点击前的空串改成 `'山田'`，应得到 `6 false`。
+> **要求**　在草稿里只改一个字母的大小写，让数组通过类型检查。拼写正确后，第一项就能用 `'nextButton'` 匹配。
 
-## 4. 在第 5 步逐项验收
+### A.3 从 `id: 1` 到 `id: 99` 逐项修改
 
-保存文件，按项目原来的方式编译并刷新。先按点击篇的流程从第 4 步点目标进入第 5 步，再按表格从上到下操作。
+每次搜表里的 `id`，只在这一项里改推进字段。原来写着 `stepButtonEnable: true,` 的地方用表里的 `advanceOn` 替换。若已有 `advanceOn` 则直接改它。表里的“省略”表示对象里没有 `rule` 这一项。标题、原有 `selector`、遮罩和气泡方向均沿用各项原值。
 
-| 在第 5 步的文本框做什么 | 「次へ」应当怎样 | 应停在哪一步 |
+| `id` | 这一项的 `rule` 怎么改 | `advanceOn` 的值 |
 | --- | --- | --- |
-| 用空值进入，然后输入三个空格 | 两次均禁用 | 5 |
-| 清空后粘贴 `山田` | 启用 | 5 |
-| 删除全部文字 | 重新禁用 | 5 |
-| 再输入 `山田`，暂时不按按钮 | 启用 | 5 |
-| 点击已经启用的「次へ」 | 按第 6 步自己的配置刷新 | 6 |
+| 1、2、99 | 省略 | `'nextButton'` |
+| 3、9 | 把原来字符串形式的点击规则换成 `rule: { type: 'click' },` | `'nextButton'` |
+| 4 | 写 `rule: { type: 'click' },` | `'ruleMatch'` |
+| 5 | 写 `rule: { type: 'input', pattern: /^(?=.*\S).{1,10}$/ },` | `'nextButton'` |
+| 6、7、8 | 在各自原有的 `rule: { ... }` 内加入 `type: 'radio',`，把键 `radioSelector` 改名为 `name`，右侧原有字符串和 `checked: true` 原样保留 | `'nextButton'` |
 
-另做一次预填验证。让文本框**在进入第 5 步之前**就有合格值，进入后按钮应立即启用，仍要亲自点击「次へ」才会前进。进入第 6 步后再改刚才的文本框，第 6 步的按钮应继续服从第 6 步自己的规则。
+现在搜 `stepButtonEnable` 和 `radioSelector`，`tips.ts` 中应各有零处。第 6、7、8 步各有一组 radio，每组使用自己的 `name`。最后一个对象的业务编号是 99，实际前进时仍按数组顺序走。
+
+## B. 在 `index.ts` 改按钮的显示位置
+
+### B.1 替换文件开头的导入
+
+搜 `import tips`，将教程涉及的 `tips` 和 `step-progress` 导入改成下面两行，各出现一次。`initialize` 里原有的 `const steps: Steps[] = [];` 会用到这个类型。
+
+```ts
+import tips, { type Steps } from './tips';
+import { observeStepRule } from './step-progress';
+```
+
+> **练习 8 · 找到必须在运行时导入的名字**
+>
+> ```ts
+> // 独立草稿的 check.ts
+> export type Check = () => boolean;
+> export const read = (): boolean => true;
+>
+> // 同一草稿目录的 main.ts
+> import type { Check, read } from './check';
+> const check: Check = read;
+> ```
+>
+> **要求**　只改 `main.ts` 的 `import` 那一行，让 `read` 可作为函数调用，同时让 `Check` 继续作为类型导入。草稿通过类型检查后，调用 `check()` 应返回 `true`。
+
+### B.2 在 `start` 里保存当前步骤的检查函数
+
+搜 `const start = (steps: Steps[]): void => {`。在它里面，找到 `let ruleController: AbortController | undefined;`。用下面整段替换这一行。若用过上一版，删除这里旧的 `showsNext`、`readCurrentRule` 和 `setNextEnabled`，再贴本段一次。下一个原有函数是 `createForOverlay`。
+
+```ts
+let ruleController: AbortController | undefined;
+let readCurrentRule = (): boolean => false;
+
+const setNextEnabled = (enabled: boolean): void => {
+  stepButton.disabled = !enabled;
+  stepButton.style.backgroundColor = enabled ? 'rgb(88 161 255)' : 'gray';
+};
+```
+
+> **练习 9 · 让按钮的 disabled 和颜色始终一致**
+>
+> ```js
+> const button = document.createElement('button');
+> function showResult(matched) {
+>   button.disabled = matched;
+>   button.style.backgroundColor = matched ? 'blue' : 'gray';
+>   return [button.disabled, button.style.backgroundColor];
+> }
+> console.log(showResult(false), showResult(true));
+> ```
+>
+> **要求**　只修正给 `disabled` 赋值的那一行。两次结果应为 `[true, 'gray']` 和 `[false, 'blue']`。
+
+### B.3 改 `createBubble` 里已经存在的 `if`
+
+搜 `bubbleContent.append(closeButton, title, message, stepButton);`。从它上一行的 `if` 起，到这个 `else` 的配对 `}` 止，用下面代码替换这一小段。其后仍是原来的 `bubble.append(bubbleContent, arrow);`。
+
+```ts
+if (steps[currentStep].advanceOn === 'nextButton') {
+  bubbleContent.append(closeButton, title, message, stepButton);
+} else {
+  bubbleContent.append(closeButton, title, message);
+}
+```
+
+> **练习 10 · 没有下一步按钮时，气泡仍要显示标题**
+>
+> ```js
+> const content = document.createElement('div');
+> const title = document.createElement('p');
+> const next = document.createElement('button');
+> const show = false;
+> if (show) content.append(title, next);
+> console.log(content.contains(title), content.contains(next));
+> ```
+>
+> **要求**　在 `if` 后补一个 `else`，使 `show` 为 `false` 时输出 `true false`，改为 `true` 时输出 `true true`。元素只创建在内存里。
+
+### B.4 改 `createPopup` 里已经存在的 `if`
+
+搜 `popup.append(closeButton, title, message, stepButton);`。同样选中包住这行的整个 `if/else`，用下面这段替换。其后是原来的 `return popup;`。这两处决定气泡或居中弹窗要放入哪些元素。
+
+```ts
+if (steps[currentStep].advanceOn === 'nextButton') {
+  popup.append(closeButton, title, message, stepButton);
+} else {
+  popup.append(closeButton, title, message);
+}
+```
+
+> **练习 11 · 确认按钮进了实际返回的容器**
+>
+> ```js
+> const popup = document.createElement('div');
+> const other = document.createElement('div');
+> const next = document.createElement('button');
+> other.append(next);
+> console.log(popup.contains(next), other.contains(next));
+> ```
+>
+> **要求**　只改 `append` 左边的接收者，让输出从 `false true` 变成 `true false`。
+
+## C. 在 `index.ts` 用当前步骤的规则决定如何推进
+
+### C.1 用 `bindProgress` 替换旧的 `buttonValidation`
+
+搜 `const buttonValidation =`。从这个声明开始，到 `const proceedToStep =` **上一段函数结尾的 `};`** 为止，整体替换为下面的函数。若两个声明之间已有旧版 `bindProgress`，一起替换。保留 `const proceedToStep =` 本身。
+
+```ts
+const bindProgress = (step: Steps): void => {
+  if (step.advanceOn === 'ruleMatch' && !step.rule) {
+    throw new Error('第 ' + step.id + ' 步自动前进需要配置 rule');
+  }
+  ruleController = new AbortController();
+  const getTarget = (): HTMLElement | null =>
+    step.selector ? document.querySelector<HTMLElement>(step.selector) : null;
+
+  readCurrentRule = observeStepRule(step.rule, getTarget, ruleController.signal, (matched, userAction) => {
+    if (step.advanceOn === 'nextButton') {
+      setNextEnabled(matched);
+    } else if (userAction && matched) {
+      proceedToStep(currentStep + 1);
+    }
+  });
+  if (step.advanceOn === 'nextButton') setNextEnabled(readCurrentRule());
+};
+```
+
+> **练习 12 · 一次操作只通知当前步**
+>
+> ```js
+> const control = new EventTarget();
+> const previous = new AbortController();
+> const seen = [];
+> control.addEventListener('change', () => seen.push(4), { signal: previous.signal });
+> // 在这里结束上一步的监听
+> control.addEventListener('change', () => seen.push(5));
+> control.dispatchEvent(new Event('change'));
+> console.log(seen);
+> ```
+>
+> **要求**　在注释处加入 `previous.abort()`。触发一次事件后，数组应只有 `[5]`。
+
+`observeStepRule` 返回一个函数。手动步骤一进入就调用它，比如已有合格的预填值，按钮会立即亮。自动步骤只在本步的操作让条件成立时前进。自动步骤漏写 `rule` 时，错误信息会指出该步骤的 `id`。
+
+### C.2 只在进入步骤时绑定一次
+
+在 `const proceedToStep =` 内搜 `const step: Steps = steps[index];`。把 `ruleController?.abort();` 单独放在它的上一行，位于越界检查结束的 `}` 之后。若旧版已把这句放在 `proceedToStep` 的第一行，将它移到这个位置。这样会先结束上一步的监听，再替换界面。
+
+继续在本函数内找到 `currentStep = index;`，删除原来的 `buttonValidation(step, target);`。若已有 `bindProgress(step, target);` 或 `bindProgress(step);`，先移除该次调用。然后在**本函数末尾**搜 `updateBox(updatedMask, target);`，把结尾改成下面三行。`handleResize` 里也有一行 `updateBox`，那一处只重画界面。
+
+向上搜 `const cleanUp =`。在 `box.remove();` 上面应已有 `ruleController?.abort();`。缺少时在 `box.remove();` 前补上这一行。关闭和完成引导都会走这段清理。
+
+```ts
+  updateBox(updatedMask, target);
+  bindProgress(step);
+};
+```
+
+> **练习 13 · 切步要绑定，重画两次也只绑定一次**
+>
+> ```js
+> const log = [];
+> const render = () => log.push('显示');
+> const bind = () => log.push('绑定');
+> function enter() { render(); }
+> function resize() { render(); }
+> enter();
+> resize();
+> resize();
+> console.log(log);
+> ```
+>
+> **要求**　只改 `enter`，让它在显示之后绑定一次。期望顺序是 `['显示', '绑定', '显示', '显示']`。
+
+### C.3 替换「次へ」原来的点击监听
+
+在 `index.ts` 底部搜 `stepButton.addEventListener('click'`，从这一行选到该监听自己的 `});`，整体换成下面这段。紧随其后的 `closeButton.addEventListener` 保持原样。
+
+```ts
+stepButton.addEventListener('click', () => {
+  if (ruleController?.signal.aborted || steps[currentStep].advanceOn !== 'nextButton') return;
+  const matched = readCurrentRule();
+  setNextEnabled(matched);
+  if (matched) proceedToStep(currentStep + 1);
+});
+```
+
+> **练习 14 · 按下按钮时，按最新结果决定是否前进**
+>
+> ```js
+> let value = '山田';
+> let step = 5;
+> const canAdvance = () => value.length > 0;
+> const wasValid = canAdvance();
+> value = '';
+> if (wasValid) step++;
+> console.log(step);
+> ```
+>
+> **要求**　只改 `if` 的判断，让清空后输出 `5`。再在独立草稿里把清空那行改成 `value = '山田'`，应输出 `6`。

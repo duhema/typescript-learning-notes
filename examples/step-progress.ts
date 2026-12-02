@@ -1,96 +1,114 @@
 export type StepRule =
   | { type: 'click'; target?: string }
-  | { type: 'input'; target?: string; pattern: RegExp }
-  | { type: 'and' | 'or'; rules: readonly [StepRule, StepRule, ...StepRule[]] };
-
-export type StepProgress =
-  | { advanceOn: 'nextButton'; rule?: StepRule }
-  | { advanceOn: 'ruleMatch'; rule: StepRule };
-
-type UpdateReason = 'enter' | 'refresh' | 'action';
+  | { type: 'input'; pattern: RegExp; target?: string }
+  | { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string }
+  | { type: 'and' | 'or'; rules: StepRule[] };
 
 export function observeStepRule(
   rule: StepRule | undefined,
   getStepTarget: () => HTMLElement | null,
   signal: AbortSignal,
-  report: (matched: boolean, reason: UpdateReason) => void,
+  report: (matched: boolean, userAction: boolean) => void,
 ): () => boolean {
-  let timer: number | undefined;
-  let actionPending = false;
+  if (!rule) return () => true;
 
-  function listen(type: string, handler: (event: Event) => void): void {
-    document.addEventListener(type, handler, { capture: true, signal });
+  function listen(type: string, handler: (event: Event) => void, capture = false): void {
+    window.addEventListener(type, handler, { capture, signal });
   }
 
-  // 先报告当前状态。等页面处理完本轮事件，再复查并报告这次操作的结果。
-  function refresh(action: boolean): void {
-    report(read(), 'refresh');
-    actionPending ||= action;
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      if (signal.aborted) return;
-      const reason = actionPending ? 'action' : 'refresh';
-      actionPending = false;
-      report(read(), reason);
-    }, 0);
+  function publish(matched: boolean, userAction: boolean): void {
+    lastMatched = matched;
+    report(matched, userAction);
   }
 
-  function compile(item: StepRule): () => boolean {
+  // click 时页面也可能改 DOM，reset 时浏览器还没还原值。这两处要读事件处理后的状态。
+  function afterEvent(userAction: boolean): void {
+    requestAnimationFrame(() => {
+      if (!signal.aborted) publish(read(), userAction);
+    });
+  }
+
+  function watch(item: StepRule): () => boolean {
     if ('rules' in item) {
-      const children = item.rules.map(compile);
+      if (item.rules.length < 2) return () => false;
+      const checks = item.rules.map(watch);
       return item.type === 'and'
-        ? () => children.every(test => test())
-        : () => children.some(test => test());
+        ? () => checks.every(check => check())
+        : () => checks.some(check => check());
     }
-    const control = (): HTMLElement | null => item.target === undefined
+
+    const target = (): HTMLElement | null => item.target === undefined
       ? getStepTarget()
       : document.querySelector<HTMLElement>(item.target);
 
-    switch (item.type) {
-      case 'click': {
-        let clicked = false;
-        listen('click', event => {
-          const target = control();
-          if (target !== null && event.composedPath().includes(target)) {
-            clicked = true;
-            refresh(true);
-          }
-        });
-        return () => clicked;
-      }
-      case 'input': {
-        let composing: EventTarget | null = null;
-        listen('input', event => {
-          const input = control();
-          if (!(input instanceof HTMLInputElement) || event.target !== input) return;
-          if (event instanceof InputEvent && event.isComposing) composing = input;
-          refresh(composing !== input);
-        });
-        listen('compositionstart', event => {
-          if (event.target !== control()) return;
-          composing = event.target;
-          refresh(false);
-        });
-        listen('compositionend', event => {
-          if (event.target !== control()) return;
-          composing = null;
-          refresh(true);
-        });
-        listen('reset', event => {
-          const input = control();
-          if (input instanceof HTMLInputElement && event.target === input.form) refresh(false);
-        });
-        return () => {
-          const input = control();
-          return input instanceof HTMLInputElement && input !== composing
-            && input.value.search(item.pattern) !== -1;
-        };
-      }
+    if (item.type === 'click') {
+      let clicked = false;
+      listen('click', event => {
+        const element = target();
+        if (!element || !event.composedPath().includes(element)) return;
+        clicked = true;
+        afterEvent(true);
+      }, true);
+      return () => clicked;
     }
+
+    if (item.type === 'input') {
+      let composing: EventTarget | null = null;
+      listen('compositionstart', event => {
+        if (event.target !== target()) return;
+        composing = event.target;
+        publish(read(), false);
+      });
+      listen('compositionend', event => {
+        if (event.target !== target()) return;
+        composing = null;
+        publish(read(), true);
+      });
+      listen('input', event => {
+        if (event.target !== target()) return;
+        if (event instanceof InputEvent && event.isComposing) composing = event.target;
+        publish(read(), composing !== event.target);
+      });
+      return () => {
+        const input = target();
+        return input instanceof HTMLInputElement && input !== composing
+          && input.type !== 'radio' && input.type !== 'checkbox'
+          && input.value.search(item.pattern) !== -1;
+      };
+    }
+
+    const inputs = (): HTMLInputElement[] => {
+      const scope = target();
+      if (!scope) return [];
+      const fields = scope instanceof HTMLInputElement
+        ? [scope]
+        : Array.from(scope.querySelectorAll('input'));
+      return fields.filter(field => field.type === item.type
+        && (item.name === undefined || field.name === item.name));
+    };
+
+    listen('change', event => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || field.type !== item.type) return;
+      const group = inputs();
+      if (group.includes(field)) {
+        publish(read(), true);
+      } else if (field.type === 'radio' && field.name !== ''
+        && group.some(input => input.form === field.form && input.name === field.name)) {
+        // 同一表单中的另一颗 radio 也可能取消当前目标的选中状态。
+        const matched = read();
+        publish(matched, matched !== lastMatched);
+      }
+    });
+
+    return () => {
+      const options = inputs().filter(input => input.value !== '');
+      return options.length > 0 && options.some(input => input.checked) === (item.checked ?? true);
+    };
   }
 
-  const read = rule === undefined ? () => true : compile(rule);
-  signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
-  report(read(), 'enter');
+  const read = watch(rule);
+  let lastMatched = read();
+  listen('reset', () => afterEvent(false), true);
   return read;
 }
