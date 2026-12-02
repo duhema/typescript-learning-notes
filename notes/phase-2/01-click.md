@@ -27,21 +27,108 @@
 
 ## 2. 在 `tips.ts` 同目录新增 `step-progress.ts`
 
-**新增文件。** 打开下面的配套文件，将完整内容复制到 `tips.ts` 旁边名为 `step-progress.ts` 的文件里，保存。如果同目录已有上一版同名配套文件，先对照其中的 `observeStepRule` 和 `case 'click'`，已有相同实现时直接做第 3 节。[打开完整的 step-progress.ts](../../examples/step-progress.ts)
+1. 在你做第 4 步的项目里找到 `tips.ts`。在同一个文件夹新建 `step-progress.ts`。
+2. 复制下面整个代码块，粘贴进新文件并保存。第一行是 `export type StepRule =`，最后一行是 `}`。这份代码就在本篇笔记里。
+3. 如果之前已经建过这个文件，先对照已有内容。内容相同时直接做第 3 节。自己改过的文件可以逐段对照，保留自己的改动。
 
-如果想按任务分两次手写，先照抄配套文件第 1～49 行，跳过第 3 行的 `input` 类型，然后接下面这段点击分支，最后接配套文件第 89～96 行。本篇可以独立编译。已经复制整份文件时，下面这段只用来核对。[查看点击分支的位置](../../examples/step-progress.ts#L50-L60)
+第 4 步会用到其中的 `case 'click'`。这份文件也包含第 5 步要用的输入判断。
 
 ```ts
-case 'click': {
-  let clicked = false;
-  listen('click', event => {
-    const target = control();
-    if (target !== null && event.composedPath().includes(target)) {
-      clicked = true;
-      refresh(true);
+export type StepRule =
+  | { type: 'click'; target?: string }
+  | { type: 'input'; target?: string; pattern: RegExp }
+  | { type: 'and' | 'or'; rules: readonly [StepRule, StepRule, ...StepRule[]] };
+
+export type StepProgress =
+  | { advanceOn: 'nextButton'; rule?: StepRule }
+  | { advanceOn: 'ruleMatch'; rule: StepRule };
+
+type UpdateReason = 'enter' | 'refresh' | 'action';
+
+export function observeStepRule(
+  rule: StepRule | undefined,
+  getStepTarget: () => HTMLElement | null,
+  signal: AbortSignal,
+  report: (matched: boolean, reason: UpdateReason) => void,
+): () => boolean {
+  let timer: number | undefined;
+  let actionPending = false;
+
+  function listen(type: string, handler: (event: Event) => void): void {
+    document.addEventListener(type, handler, { capture: true, signal });
+  }
+
+  // 先报告当前状态。等页面处理完本轮事件，再复查并报告这次操作的结果。
+  function refresh(action: boolean): void {
+    report(read(), 'refresh');
+    actionPending ||= action;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      if (signal.aborted) return;
+      const reason = actionPending ? 'action' : 'refresh';
+      actionPending = false;
+      report(read(), reason);
+    }, 0);
+  }
+
+  function compile(item: StepRule): () => boolean {
+    if ('rules' in item) {
+      const children = item.rules.map(compile);
+      return item.type === 'and'
+        ? () => children.every(test => test())
+        : () => children.some(test => test());
     }
-  });
-  return () => clicked;
+    const control = (): HTMLElement | null => item.target === undefined
+      ? getStepTarget()
+      : document.querySelector<HTMLElement>(item.target);
+
+    switch (item.type) {
+      case 'click': {
+        let clicked = false;
+        listen('click', event => {
+          const target = control();
+          if (target !== null && event.composedPath().includes(target)) {
+            clicked = true;
+            refresh(true);
+          }
+        });
+        return () => clicked;
+      }
+      case 'input': {
+        let composing: EventTarget | null = null;
+        listen('input', event => {
+          const input = control();
+          if (!(input instanceof HTMLInputElement) || event.target !== input) return;
+          if (event instanceof InputEvent && event.isComposing) composing = input;
+          refresh(composing !== input);
+        });
+        listen('compositionstart', event => {
+          if (event.target !== control()) return;
+          composing = event.target;
+          refresh(false);
+        });
+        listen('compositionend', event => {
+          if (event.target !== control()) return;
+          composing = null;
+          refresh(true);
+        });
+        listen('reset', event => {
+          const input = control();
+          if (input instanceof HTMLInputElement && event.target === input.form) refresh(false);
+        });
+        return () => {
+          const input = control();
+          return input instanceof HTMLInputElement && input !== composing
+            && input.value.search(item.pattern) !== -1;
+        };
+      }
+    }
+  }
+
+  const read = rule === undefined ? () => true : compile(rule);
+  signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+  report(read(), 'enter');
+  return read;
 }
 ```
 
@@ -455,4 +542,4 @@ stepButton.addEventListener('click', () => {
 3. 单击第 4 步自己的目标或它里面的图标一次。页面原来的点击行为应照常执行，引导随即进入第 5 步，并停在那里。
 4. 要单独验证另一种走法，可以在测试副本里只把第 4 步的 `advanceOn` 临时改为 `'nextButton'`。重新进入第 4 步，按钮应禁用。点目标后按钮启用，调整窗口大小后仍在第 4 步，点击「次へ」才进第 5 步。测试副本验完后把这项改回 `'ruleMatch'`。
 
-接着用真实输入框配置第 5 步。[任务 2 · 文本合格后按「次へ」](02-input.md)
+第 5 步的操作写在同一文件夹的 `02-input.md`。文本输入篇也保存了它自己的一份完整代码。

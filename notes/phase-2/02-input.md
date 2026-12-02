@@ -2,13 +2,13 @@
 
 第 5 步的操作分两次。先在这一项原本指向的文本框输入合格内容，观察「次へ」从禁用变为可点，此时仍停在第 5 步。再点一次「次へ」，才进入第 6 步。
 
-先完成点击篇里的公共改动，包括 `Steps`、`bindProgress` 和底部的按钮监听。本篇只需要编辑 `tips.ts`，以及采用分篇手写时的 `step-progress.ts`。每道练习都可跳过。做 JavaScript 练习时，在空白标签页的控制台一次只运行一题，换题前刷新空白页。TypeScript 练习放在项目目录之外的独立草稿里。[打开点击篇](01-click.md)
+本篇接着已经能走到第 5 步的引导项目操作。`index.ts` 里应已有 `bindProgress` 和「次へ」的点击监听。下面直接给出本步的配置和一份完整的 `step-progress.ts`。每道练习都可跳过。做 JavaScript 练习时，在空白标签页的控制台一次只运行一题，换题前刷新空白页。TypeScript 练习放在项目目录之外的独立草稿里。
 
 ## 1. 在 `tips.ts` 的 `id: 5` 里，用两行替换一行
 
 1. 打开 `tips.ts`，搜 `id: 5,`。确认自己所在的对象指向照片里 `id` 为 `InputName_01a_01` 的文本框。该步原有的 `selector` 整行照原样保留。
 2. 截图中第 5 步已有 `stepButtonEnable: true,`，还没有 `rule`。选中**这个对象内**的 `stepButtonEnable: true,` 整行，用下面两行替换。两行均与 `id` 同级。已经照上一版改过时，直接核对最终两行即可。
-3. 保存并检查 `id: 5` 里 `rule` 与 `advanceOn` 各出现一次。第 4 步继续用它自己的 `ruleMatch`。如果点击篇只手写了点击分支，此时编辑器会标出 `input` 类型错误。完成第 2 节两处新增，再一起编译。
+3. 保存并检查 `id: 5` 里 `rule` 与 `advanceOn` 各出现一次。第 4 步继续用它自己的 `ruleMatch`。如果此时编辑器标出 `input` 类型错误，完成第 2 节后再一起编译。
 
 ```ts
 rule: { type: 'input', pattern: /^(?=.*\S).{1,10}$/ },
@@ -27,17 +27,114 @@ advanceOn: 'nextButton',
 >
 > **要求**　运行前先标出哪些值能通过。按顺序应是 `[false, false, true, true, false]`。再自己加一个含空格也含文字的值，验证它的结果。
 
-## 2. 在 `step-progress.ts` 补上 `input` 类型和事件处理
+## 2. 把本篇的 `step-progress.ts` 复制到项目里
 
-点击篇如果复制了完整配套文件，直接核对下面 2.1 和 2.2 的位置，它们在文件里各有一份。如果只手写了点击分支，按顺序做这两处新增。[打开完整的 step-progress.ts](../../examples/step-progress.ts)
+### 2.1 复制整个文件
 
-### 2.1 在 `StepRule` 的 `click` 类型下一行插入 `input` 类型
-
-在文件顶部搜 `| { type: 'click'; target?: string }`。把下面这行插在它**下方**，位于 `| { type: 'and' | 'or';` 开头的那一行**上方**。这样 `tips.ts` 里的输入规则必须同时提供 `pattern`。
+1. 在你做第 5 步的项目里找到 `tips.ts`。在同一文件夹打开 `step-progress.ts`。如果还没有这个文件，就用这个名字新建一个。
+2. 新建文件时，将下面整个代码块复制进去并保存。从第一行 `export type StepRule =` 一直复制到最后一个 `}`。这份代码完整保存在输入篇里，可以直接从这里复制。
+3. 如果项目里已经有这个文件，先对照。内容相同就跳过粘贴。若文件里有自己的修改，按下文核对 `StepRule` 里的 `input` 类型，以及 `switch (item.type)` 里的 `case 'input'`，将缺少的部分从下面这份代码复制到对应位置。
 
 ```ts
+export type StepRule =
+  | { type: 'click'; target?: string }
   | { type: 'input'; target?: string; pattern: RegExp }
+  | { type: 'and' | 'or'; rules: readonly [StepRule, StepRule, ...StepRule[]] };
+
+export type StepProgress =
+  | { advanceOn: 'nextButton'; rule?: StepRule }
+  | { advanceOn: 'ruleMatch'; rule: StepRule };
+
+type UpdateReason = 'enter' | 'refresh' | 'action';
+
+export function observeStepRule(
+  rule: StepRule | undefined,
+  getStepTarget: () => HTMLElement | null,
+  signal: AbortSignal,
+  report: (matched: boolean, reason: UpdateReason) => void,
+): () => boolean {
+  let timer: number | undefined;
+  let actionPending = false;
+
+  function listen(type: string, handler: (event: Event) => void): void {
+    document.addEventListener(type, handler, { capture: true, signal });
+  }
+
+  // 先报告当前状态。等页面处理完本轮事件，再复查并报告这次操作的结果。
+  function refresh(action: boolean): void {
+    report(read(), 'refresh');
+    actionPending ||= action;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      if (signal.aborted) return;
+      const reason = actionPending ? 'action' : 'refresh';
+      actionPending = false;
+      report(read(), reason);
+    }, 0);
+  }
+
+  function compile(item: StepRule): () => boolean {
+    if ('rules' in item) {
+      const children = item.rules.map(compile);
+      return item.type === 'and'
+        ? () => children.every(test => test())
+        : () => children.some(test => test());
+    }
+    const control = (): HTMLElement | null => item.target === undefined
+      ? getStepTarget()
+      : document.querySelector<HTMLElement>(item.target);
+
+    switch (item.type) {
+      case 'click': {
+        let clicked = false;
+        listen('click', event => {
+          const target = control();
+          if (target !== null && event.composedPath().includes(target)) {
+            clicked = true;
+            refresh(true);
+          }
+        });
+        return () => clicked;
+      }
+      case 'input': {
+        let composing: EventTarget | null = null;
+        listen('input', event => {
+          const input = control();
+          if (!(input instanceof HTMLInputElement) || event.target !== input) return;
+          if (event instanceof InputEvent && event.isComposing) composing = input;
+          refresh(composing !== input);
+        });
+        listen('compositionstart', event => {
+          if (event.target !== control()) return;
+          composing = event.target;
+          refresh(false);
+        });
+        listen('compositionend', event => {
+          if (event.target !== control()) return;
+          composing = null;
+          refresh(true);
+        });
+        listen('reset', event => {
+          const input = control();
+          if (input instanceof HTMLInputElement && event.target === input.form) refresh(false);
+        });
+        return () => {
+          const input = control();
+          return input instanceof HTMLInputElement && input !== composing
+            && input.value.search(item.pattern) !== -1;
+        };
+      }
+    }
+  }
+
+  const read = rule === undefined ? () => true : compile(rule);
+  signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+  report(read(), 'enter');
+  return read;
+}
 ```
+
+**核对输入类型。** 在刚保存的文件顶部找到 `export type StepRule =`。紧跟 `click` 类型的下一行应含有 `type: 'input'` 和 `pattern: RegExp`。这就是第 1 节能在 `tips.ts` 配置输入正则的原因。
 
 > **练习 2 · 让输入规则必须带正则**
 >
@@ -49,12 +146,9 @@ advanceOn: 'nextButton',
 >
 > **要求**　只改最后一行，让输入规则通过类型检查，正则要求恰好两个数字。应能接受 `'12'`，拒绝 `'123'`。
 
-### 2.2 在 `compile` 的 `case 'click'` 后面插入整个 `case 'input'`
+### 2.2 核对打字、删除和粘贴时会发生什么
 
-1. 在同一文件搜 `return () => clicked;`。下一行的 `}` 结束 `case 'click'`。把光标放在这个 `}` **之后**，仍在 `switch (item.type)` 里面。
-2. 从配套文件复制第 61～88 行，从 `case 'input': {` 起一直到该分支结尾的 `}`，含首尾两行，插入上述位置。插好后，`case 'click'` 和 `case 'input'` 缩进相同，各出现一次。[直接打开要复制的 28 行](../../examples/step-progress.ts#L61-L88)
-
-新增分支中的监听各负责下面一种变化。
+在刚才的完整代码里搜 `case 'input': {`。下面几行 `listen(...)` 已经写在文件中。可以按这张表对照它们各自处理的操作。
 
 | 何时复查 | 第 5 步应出现什么 |
 | --- | --- |
@@ -77,7 +171,7 @@ advanceOn: 'nextButton',
 >
 > **要求**　只在注释处增加 `field.dispatchEvent(new Event('input'));`。第一处输出仍为 `0`，第二处才输出 `山田`。
 
-**核对分支结尾。** 刚复制的 28 行里已经含有下面的返回函数。它每次被调用都重新取控件、读取当前 `value`，并检查输入法是否还在组字。看到它**一次**即可。
+**核对读取当前值的位置。** 刚复制的 `case 'input'` 末尾已经含有下面的返回函数。它每次被调用都重新取控件、读取当前 `value`，并检查输入法是否还在组字。看到它**一次**即可。
 
 ```ts
 return () => {
