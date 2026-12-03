@@ -113,6 +113,7 @@ export function bindStepEvents(
 }
 
 type BubbleParts = { bubble: HTMLDivElement; arrow: HTMLSpanElement };
+type StepBubble = BubbleParts & { mask: SVGSVGElement };
 
 function visibleTargetRect(target: HTMLElement, width: number, height: number) {
   const rect = target.getBoundingClientRect();
@@ -142,7 +143,7 @@ function visibleTargetRect(target: HTMLElement, width: number, height: number) {
   return left < right && top < bottom ? { left, top, right, bottom } : null;
 }
 
-export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): 'no-space' | void {
+export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): 'placed' | 'no-space' | void {
   if (bubble.style.position !== 'fixed') bubble.style.position = 'fixed';
   const { clientWidth: width, clientHeight: height } = document.documentElement;
   const rect = target && visibleTargetRect(target, width, height);
@@ -196,6 +197,20 @@ export function positionBubble(target: HTMLElement | null, { bubble, arrow }: Bu
   arrow.style.transformOrigin = '50% 100%';
   arrow.style.transform = `translate(-50%, -100%) rotate(${angle}deg)`;
   arrow.style.display = 'block';
+  return 'placed';
+}
+
+export function resizeBubble(box: HTMLElement, target: HTMLElement | null, parts: StepBubble): void {
+  const { bubble, mask } = parts;
+  if (bubble.parentNode === box) {
+    if (positionBubble(target, parts) === 'no-space') box.replaceChildren();
+    return;
+  }
+
+  // 上次缩放已清空容器。先挂回原气泡量尺寸，能放下时再挂回原遮罩。
+  box.append(bubble);
+  if (positionBubble(target, parts) === 'placed') box.prepend(mask);
+  else bubble.remove();
 }
 
 // 兼容独立旧练习的配置和入口。

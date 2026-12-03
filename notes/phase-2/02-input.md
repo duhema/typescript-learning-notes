@@ -518,7 +518,7 @@ const bindProgress = (step: Steps): void => {
 
 在 `const proceedToStep =` 内搜 `const step: Steps = steps[index];`。把 `ruleController?.abort();` 单独放在它的上一行，位于越界检查结束的 `}` 之后。若旧版已把这句放在 `proceedToStep` 的第一行，将它移到这个位置。这样会先结束上一步的监听，再替换界面。
 
-继续在本函数内找到 `currentStep = index;`，删除原来的 `buttonValidation(step, target);`。若已有 `bindProgress(step, target);` 或 `bindProgress(step);`，先移除该次调用。然后在**本函数末尾**搜 `updateBox(updatedMask, target);`，把结尾改成下面三行。`handleResize` 里也有一行 `updateBox`，那一处只重画界面。
+继续在本函数内找到 `currentStep = index;`，删除原来的 `buttonValidation(step, target);`。若已有 `bindProgress(step, target);` 或 `bindProgress(step);`，先移除该次调用。然后在**本函数末尾**搜 `updateBox(updatedMask, target);`，把结尾改成下面三行。`bindProgress(step)` 只在进入或切换步骤时调用。
 
 向上搜 `const cleanUp =`。在 `box.remove();` 上面应已有 `ruleController?.abort();`。缺少时在 `box.remove();` 前补上这一行。关闭和完成引导都会走这段清理。
 

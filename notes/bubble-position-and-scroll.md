@@ -16,13 +16,14 @@ export const bubbleSettings = {
 
 ## 2. 在 `step-progress.ts` 替换定位方法
 
-在文件顶部从 `'./tips'` 导入 `bubbleSettings`。从 `type BubbleParts` 起，到 `positionBubble` 的结束花括号为止，用下面这段完整替换。气泡用 `position: fixed`，位置直接取视口坐标。移除旧版给气泡坐标加 `window.scrollX`、`window.scrollY` 的代码。[方法示例](../examples/step-progress.ts)
+在文件顶部从 `'./tips'` 导入 `bubbleSettings`。将旧代码从 `type BubbleParts` 到 `positionBubble` 的结束花括号整段替换。新增的 `resizeBubble` 放在 `positionBubble` 后面，专供缩放监听调用。气泡用 `position: fixed`，位置直接取视口坐标。移除旧版给气泡坐标加 `window.scrollX`、`window.scrollY` 的代码。[方法示例](../examples/step-progress.ts)
 
 <details>
 <summary>展开并复制定位代码</summary>
 
 ```ts
 type BubbleParts = { bubble: HTMLDivElement; arrow: HTMLSpanElement };
+type StepBubble = BubbleParts & { mask: SVGSVGElement };
 
 function visibleTargetRect(target: HTMLElement, width: number, height: number) {
   const rect = target.getBoundingClientRect();
@@ -52,7 +53,7 @@ function visibleTargetRect(target: HTMLElement, width: number, height: number) {
   return left < right && top < bottom ? { left, top, right, bottom } : null;
 }
 
-export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): 'no-space' | void {
+export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): 'placed' | 'no-space' | void {
   if (bubble.style.position !== 'fixed') bubble.style.position = 'fixed';
   const { clientWidth: width, clientHeight: height } = document.documentElement;
   const rect = target && visibleTargetRect(target, width, height);
@@ -106,56 +107,71 @@ export function positionBubble(target: HTMLElement | null, { bubble, arrow }: Bu
   arrow.style.transformOrigin = '50% 100%';
   arrow.style.transform = `translate(-50%, -100%) rotate(${angle}deg)`;
   arrow.style.display = 'block';
+  return 'placed';
+}
+
+export function resizeBubble(box: HTMLElement, target: HTMLElement | null, parts: StepBubble): void {
+  const { bubble, mask } = parts;
+  if (bubble.parentNode === box) {
+    if (positionBubble(target, parts) === 'no-space') box.replaceChildren();
+    return;
+  }
+
+  // 上次缩放已清空容器。先挂回原气泡量尺寸，能放下时再挂回原遮罩。
+  box.append(bubble);
+  if (positionBubble(target, parts) === 'placed') box.prepend(mask);
+  else bubble.remove();
 }
 ```
 
 </details>
 
-上下方向要留出气泡的高度加上尖角，左右方向要留出气泡的宽度加上尖角。四边都放不下时，定位方法返回 `'no-space'`，由调用它的监听决定如何处理。
+上下方向要留出气泡的高度加上尖角，左右方向要留出气泡的宽度加上尖角。定位成功时返回 `'placed'`，四边都放不下时返回 `'no-space'`。只有缩放监听使用这个结果决定是否清空或恢复遮罩。
 
 ## 3. 在 `start` 里接回原来的两个监听
 
 下面都写在 `step-progress.ts` 的 `start(steps)` 内。原来的 `box` 挂在 `document.body` 下，放在带滚动裁剪或 `transform` 的业务面板外。`box` 自身保持无 `transform`。在 `createBubble()` 中沿用 `bubble.append(bubbleContent, arrow)`，移除外壳旧的定位平移，让 `left/top` 定位外壳，尖角保留自己的旋转。
 
-**替换 `updateBox`。** 挂载气泡后才能量到实际宽高。只有四边都放不下时，这个函数才返回 `false`。无 `selector` 的步骤照旧显示居中弹窗。
+**只在进入或切换步骤时调用 `updateBox`。** 它挂载本步的遮罩和气泡，并保存这两个节点。无 `selector` 的说明步骤照旧显示居中弹窗。
 
 ```ts
-let currentBubble: BubbleParts | null = null;
+let currentBubble: StepBubble | null = null;
 
-const updateBox = (mask: SVGSVGElement, target: HTMLElement | null): boolean => {
+const updateBox = (mask: SVGSVGElement, target: HTMLElement | null): void => {
   currentBubble = null;
   box.replaceChildren(mask);
   if (!steps[currentStep]?.selector) {
     box.append(createPopup());
-    return true;
+    return;
   }
 
-  currentBubble = createBubble();
+  currentBubble = { ...createBubble(), mask };
   currentBubble.bubble.style.width = bubbleSettings.width;
   currentBubble.bubble.style.visibility = 'hidden';
   box.append(currentBubble.bubble);
-  return positionBubble(target, currentBubble) !== 'no-space';
+  positionBubble(target, currentBubble);
 };
 ```
 
-**修改 `handleResize` 的末尾。** 保留原来按当前步骤生成 `updatedMask` 的代码。用下面这段替换旧的四方向判断及末尾的 `updateBox(updatedMask, target)`。选边和尺寸判断已在定位方法里做过。四边都放不下时，沿用你原来最后一个 `else` 里的 `box.replaceChildren()` 清空遮罩。再次调整窗口、空间足够时，`updateBox` 会按本步配置恢复显示。
+**用下面的 `handleResize` 替换整个旧回调。** 删掉旧回调里生成 `updatedMask` 和调用 `updateBox` 的代码。普通缩放只移动已有气泡和尖角。四边都放不下时才执行 `box.replaceChildren()`。下次缩放有空间时，挂回本步原来的遮罩和气泡。
 
 ```ts
-if (!updateBox(updatedMask, target)) {
-  currentBubble = null;
-  box.replaceChildren();
-  return;
-}
+const getCurrentTarget = (): HTMLElement | null => {
+  const selector = steps[currentStep]?.selector;
+  return selector ? document.querySelector<HTMLElement>(selector) : null;
+};
+
+const handleResize = (): void => {
+  if (currentBubble) resizeBubble(box, getCurrentTarget(), currentBubble);
+};
 ```
 
-**`handleScroll` 只定位已有气泡。** 空间足够就移动气泡和尖角。放不下就沿用上一次的位置。这里不调用 `updateBox`，遮罩、按钮和本步的输入都保留。若上一次 `resize` 已经清空容器，第一行直接返回。
+**`handleScroll` 只定位仍在容器里的气泡。** 空间不够就沿用上次的位置。上一次缩放若已清空容器，滚动直接返回。遮罩开着就保持开启，关着就保持关闭。
 
 ```ts
 const handleScroll = (): void => {
-  if (!currentBubble) return;
-  const selector = steps[currentStep]?.selector;
-  const target = selector ? document.querySelector<HTMLElement>(selector) : null;
-  positionBubble(target, currentBubble);
+  if (!currentBubble || currentBubble.bubble.parentNode !== box) return;
+  positionBubble(getCurrentTarget(), currentBubble);
 };
 ```
 
@@ -179,5 +195,5 @@ currentBubble = null;
 | 操作 | 应看到的结果 |
 | --- | --- |
 | 将浏览器最大化，滚动同一个目标，使空间最大的一边发生变化，再还原窗口、用鼠标拖小，重复滚动 | 两种窗口状态都按当前四边的空间选边，气泡换边时尖角仍朝向目标 |
-| 在输入步骤填入有效文字，让「次へ」获得焦点，再滚动页面或内层面板 | 同一气泡重新定位，遮罩保持原状，输入值、按钮焦点和可用状态保留 |
-| 滚动到四边都放不下的位置，再拖动窗口边框，让四边仍然放不下 | 滚动时保留原遮罩。调整窗口后容器被清空，继续滚动也不会重建。再把窗口拉大到有空间时，本步按配置重新显示 |
+| 在左侧空间最大的输入步骤填入有效文字，让「次へ」获得焦点，然后只拖窄窗口，使下方变成放得下气泡且空间最大的一侧 | 气泡从左侧移到下方，尖角朝上。遮罩和按钮还是原来的节点，输入值、按钮焦点和可用状态保留 |
+| 滚动到四边都放不下的位置，再拖动窗口边框，让四边仍然放不下 | 滚动时保留原遮罩。调整窗口后容器被清空，继续滚动也不会重建。再把窗口拉大到有空间时，原遮罩和原气泡重新显示 |
