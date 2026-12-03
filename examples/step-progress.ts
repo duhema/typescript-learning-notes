@@ -142,26 +142,32 @@ function visibleTargetRect(target: HTMLElement, width: number, height: number) {
   return left < right && top < bottom ? { left, top, right, bottom } : null;
 }
 
-export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): void {
+export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): 'no-space' | void {
+  if (bubble.style.position !== 'fixed') bubble.style.position = 'fixed';
   const { clientWidth: width, clientHeight: height } = document.documentElement;
   const rect = target && visibleTargetRect(target, width, height);
-  bubble.style.display = rect ? '' : 'none';
-  if (!rect) return;
-
-  const { tip, sideOrder } = bubbleSettings;
-  const space = { below: height - rect.bottom, left: rect.left, above: rect.top, right: width - rect.right };
-  let side: keyof typeof space = sideOrder[0];
-  for (const candidate of sideOrder) {
-    if (space[candidate] > space[side]) side = candidate;
+  if (!rect) {
+    bubble.style.visibility = 'hidden';
+    return;
   }
 
-  // 气泡固定在视口上，目标、气泡、尖角都使用同一套坐标。
-  bubble.style.position = 'fixed';
+  const { tip, sideOrder } = bubbleSettings;
   const size = bubble.getBoundingClientRect();
+  const space = { below: height - rect.bottom, left: rect.left, above: rect.top, right: width - rect.right };
+  let side: keyof typeof space | undefined;
+  for (const candidate of sideOrder) {
+    const vertical = candidate === 'below' || candidate === 'above';
+    const needed = (vertical ? size.height : size.width) + tip;
+    if (space[candidate] >= needed && (side === undefined || space[candidate] > space[side])) {
+      side = candidate;
+    }
+  }
+  if (side === undefined || size.width > width || size.height > height) return 'no-space';
+
   const centerX = (rect.left + rect.right) / 2;
   const centerY = (rect.top + rect.bottom) / 2;
-  let x = centerX - size.width / 2;
-  let y = centerY - size.height / 2;
+  let x = Math.max(0, Math.min(centerX - size.width / 2, width - size.width));
+  let y = Math.max(0, Math.min(centerY - size.height / 2, height - size.height));
   let angle: number;
   if (side === 'below') {
     y = rect.bottom + tip;
@@ -176,10 +182,9 @@ export function positionBubble(target: HTMLElement | null, { bubble, arrow }: Bu
     x = rect.right + tip;
     angle = -90;
   }
-  x = Math.max(0, Math.min(x, width - size.width));
-  y = Math.max(0, Math.min(y, height - size.height));
   bubble.style.left = `${x}px`;
   bubble.style.top = `${y}px`;
+  bubble.style.visibility = '';
 
   if (side === 'below' || side === 'above') {
     arrow.style.left = `${centerX - x}px`;
