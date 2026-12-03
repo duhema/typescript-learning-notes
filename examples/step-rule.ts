@@ -69,33 +69,20 @@ export const bindStepRule = (
   };
 
   if (rule !== undefined) {
-    let refreshTimer: number | undefined;
-    const handleEvent = (event: Event): void => {
-      // 合并一次操作触发的多个事件，在页面处理和浏览器默认动作结束后再核对一次。
-      window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(updateButton, 0);
-      if (event.type === 'reset') {
-        return;
-      }
-
-      if (event.type === 'click') {
+    if (rule.type === 'click' || 'rules' in rule) {
+      document.addEventListener('click', event => {
         const path = event.composedPath();
-        if (!path.includes(button)) {
-          rememberClick(rule, getScope(), path);
-          // 此时勾选状态仍可能被 preventDefault() 撤销。成功的选择会触发 input / change。
-          if (rule.type !== 'click' && isCheckable(event.target)) {
-            return;
-          }
-        }
-      }
-      updateButton();
-    };
-
-    const options = { signal, capture: true };
-    for (const type of ['click', 'input', 'change', 'reset']) {
-      document.addEventListener(type, handleEvent, options);
+        if (path.includes(button)) return;
+        rememberClick(rule, getScope(), path);
+        if (rule.type === 'click' || !isCheckable(event.target)) updateButton();
+      }, { capture: true, signal });
     }
-    signal.addEventListener('abort', () => window.clearTimeout(refreshTimer), { once: true });
+    if (rule.type === 'input' || 'rules' in rule) {
+      document.addEventListener('input', updateButton, { signal });
+    }
+    if (rule.type === 'checked' || rule.type === 'radio' || 'rules' in rule) {
+      document.addEventListener('change', updateButton, { signal });
+    }
   }
   updateButton();
 };

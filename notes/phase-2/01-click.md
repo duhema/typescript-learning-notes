@@ -26,135 +26,116 @@ advanceOn: 'ruleMatch',
 
 ## 2. 在 `tips.ts` 旁新建 `step-progress.ts`
 
-打开 `tips.ts` 所在的目录，新建 `step-progress.ts`。已有上一版教程文件时，选中它的全部内容，用下面整段替换并保存。这个文件只观察本步的目标和事件，对外提供随时可调用的检查函数。
+打开 `tips.ts` 所在的目录，新建 `step-progress.ts`。已有上一版教程文件时，选中它的全部内容，用下面整段替换并保存。点中目标时记下点击，输入或选择时读取控件的当前值。已用过前一版的项目也要替换第 4.1 节的导入和第 5.1 节的调用。
 
 ```ts
-export type StepRule =
+type ChoiceRule = { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string };
+type ControlRule =
   | { type: 'click'; target?: string }
   | { type: 'input'; pattern: RegExp; target?: string }
-  | { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string }
-  | { type: 'and' | 'or'; rules: StepRule[] };
+  | ChoiceRule;
 
-export function observeStepRule(
+export type StepRule = ControlRule | { type: 'and' | 'or'; rules: StepRule[] };
+
+export function bindStepEvents(
   rule: StepRule | undefined,
-  getStepTarget: () => HTMLElement | null,
+  stepSelector: string | undefined,
   signal: AbortSignal,
-  report: (matched: boolean, userAction: boolean) => void,
+  onChange: (matched: boolean) => void,
 ): () => boolean {
   if (!rule) return () => true;
-  const formChecks: Array<(form: HTMLFormElement) => boolean> = [];
 
-  function listen(type: string, handler: (event: Event) => void, capture = false): void {
-    window.addEventListener(type, handler, { capture, signal });
+  function targetOf(item: ControlRule): Element | null {
+    const selector = item.target ?? stepSelector;
+    return selector ? document.querySelector(selector) : null;
   }
 
-  function publish(matched: boolean, userAction: boolean): void {
-    lastMatched = matched;
-    report(matched, userAction);
+  function optionsOf(item: ChoiceRule): HTMLInputElement[] {
+    const target = targetOf(item);
+    if (!target) return [];
+    const fields = target instanceof HTMLInputElement
+      ? [target]
+      : Array.from(target.querySelectorAll('input'));
+    return fields.filter(field =>
+      field.type === item.type && (item.name === undefined || field.name === item.name)
+    );
   }
 
-  // click 时页面也可能改 DOM，reset 时浏览器还没还原值。这两处要读事件处理后的状态。
-  function afterEvent(userAction: boolean): void {
-    requestAnimationFrame(() => {
-      if (!signal.aborted) publish(read(), userAction);
-    });
-  }
-
-  function watch(item: StepRule): () => boolean {
+  const clicked = new Set<ControlRule>();
+  function matches(item: StepRule): boolean {
     if ('rules' in item) {
-      if (item.rules.length < 2) return () => false;
-      const checks = item.rules.map(watch);
-      return item.type === 'and'
-        ? () => checks.every(check => check())
-        : () => checks.some(check => check());
+      if (item.rules.length < 2) return false;
+      return item.type === 'and' ? item.rules.every(matches) : item.rules.some(matches);
     }
-
-    const target = (): HTMLElement | null => item.target === undefined
-      ? getStepTarget()
-      : document.querySelector<HTMLElement>(item.target);
-
-    if (item.type === 'click') {
-      let clicked = false;
-      listen('click', event => {
-        const element = target();
-        if (!element || !event.composedPath().includes(element)) return;
-        clicked = true;
-        afterEvent(true);
-      }, true);
-      return () => clicked;
-    }
-
+    if (item.type === 'click') return clicked.has(item);
     if (item.type === 'input') {
-      const textInput = (): HTMLInputElement | null => {
-        const field = target();
-        return field instanceof HTMLInputElement && field.type !== 'radio' && field.type !== 'checkbox'
-          ? field : null;
-      };
-      formChecks.push(form => textInput()?.form === form);
-
-      let composing: EventTarget | null = null;
-      listen('compositionstart', event => {
-        if (event.target !== textInput()) return;
-        composing = event.target;
-        publish(read(), false);
-      });
-      listen('compositionend', event => {
-        if (event.target !== textInput()) return;
-        composing = null;
-        publish(read(), true);
-      });
-      listen('input', event => {
-        if (event.target !== textInput()) return;
-        if (event instanceof InputEvent && event.isComposing) composing = event.target;
-        publish(read(), composing !== event.target);
-      });
-      return () => {
-        const input = textInput();
-        return input !== null && input !== composing && input.value.search(item.pattern) !== -1;
-      };
+      const input = targetOf(item);
+      if (!(input instanceof HTMLInputElement) || input.type === 'radio' || input.type === 'checkbox') return false;
+      return input.value.search(item.pattern) !== -1;
     }
-
-    const inputs = (): HTMLInputElement[] => {
-      const scope = target();
-      if (!scope) return [];
-      const fields = scope instanceof HTMLInputElement
-        ? [scope]
-        : Array.from(scope.querySelectorAll('input'));
-      return fields.filter(field => field.type === item.type
-        && (item.name === undefined || field.name === item.name));
-    };
-
-    formChecks.push(form => inputs().some(input => input.form === form));
-
-    listen('change', event => {
-      const field = event.target;
-      if (!(field instanceof HTMLInputElement) || field.type !== item.type) return;
-      const group = inputs();
-      if (group.includes(field)) {
-        publish(read(), true);
-      } else if (field.type === 'radio' && field.name !== ''
-        && group.some(input => input.form === field.form && input.name === field.name)) {
-        // 同一表单中的另一颗 radio 也可能取消当前目标的选中状态。
-        const matched = read();
-        publish(matched, matched !== lastMatched);
-      }
-    });
-
-    return () => {
-      const options = inputs().filter(input => input.value !== '');
-      return options.length > 0 && options.some(input => input.checked) === (item.checked ?? true);
-    };
+    const options = optionsOf(item).filter(field => field.value !== '');
+    return options.length > 0 && options.some(field => field.checked) === (item.checked ?? true);
   }
 
-  const read = watch(rule);
-  let lastMatched = read();
-  if (formChecks.length > 0) {
-    listen('reset', event => {
-      const form = event.target;
-      if (form instanceof HTMLFormElement && formChecks.some(check => check(form))) {
-        afterEvent(false);
+  const read = () => matches(rule);
+  const controls: ControlRule[] = [];
+  function collect(item: StepRule): void {
+    if ('rules' in item) item.rules.forEach(collect);
+    else controls.push(item);
+  }
+  collect(rule);
+
+  let lastResult = read();
+  function check(): void {
+    lastResult = read();
+    onChange(lastResult);
+  }
+
+  const textRules = controls.filter(item => item.type === 'input');
+  if (textRules.length) {
+    window.addEventListener('input', event => {
+      if (textRules.some(item => targetOf(item) === event.target)) check();
+    }, { signal });
+  }
+
+  const clickRules = controls.filter(item => item.type === 'click');
+  if (clickRules.length) {
+    // 先记下点中的目标。页面处理点击后，事件冒泡到 window 时再推进。
+    const targetClicks = new WeakSet<Event>();
+    window.addEventListener('click', event => {
+      const path = event.composedPath();
+      for (const item of clickRules) {
+        const target = targetOf(item);
+        if (target && path.includes(target)) {
+          clicked.add(item);
+          targetClicks.add(event);
+        }
       }
-    }, true);
+    }, { capture: true, signal });
+    window.addEventListener('click', event => {
+      if (targetClicks.delete(event)) check();
+    }, { signal });
+  }
+
+  const choices = controls.filter((item): item is ChoiceRule =>
+    item.type === 'radio' || item.type === 'checkbox'
+  );
+  if (choices.length) {
+    window.addEventListener('change', event => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement)) return;
+      const groups = choices.map(optionsOf);
+      if (groups.some(group => group.includes(field))) {
+        check();
+        return;
+      }
+      // 目标以外的同组 radio 也能取消目标的选中状态。
+      if (field.type !== 'radio' || field.name === '') return;
+      const sameGroup = groups.some(group =>
+        group.some(option => option.type === 'radio' && option.name === field.name && option.form === field.form)
+      );
+      if (sameGroup && read() !== lastResult) check();
+    }, { signal });
   }
   return read;
 }
@@ -174,7 +155,7 @@ export function observeStepRule(
 >
 > **要求**　先运行，结果为 `false`。只替换 `console.log` 里的判断，用事件传播路径确认按钮在路径中。再点图标应输出 `true`。这两个元素无需加入页面。
 
-点击在捕获阶段记下命中的目标。即使页面随后更换了目标的 `active` 类，这次点击仍算数。下一帧读取最终状态后再通知引导。本步检查的控件属于被重置的表单时，等浏览器恢复默认值再复查。普通文本和选项分别在 `input`、`change` 事件里检查。
+点击图标时，`event.composedPath()` 也包含外层按钮。捕获阶段记下点中了哪条规则，即使页面的点击处理随后更换了 `active` 类，这次点击也算数。事件冒泡到 `window` 时，第 4 步就可以前进。
 
 ## 3. 在 `tips.ts` 统一配置所有现有步骤
 
@@ -244,7 +225,7 @@ export type Steps = {
 | 1、2、99 | 省略 | `'nextButton'` |
 | 3、9 | 把原来字符串形式的点击规则换成 `rule: { type: 'click' },` | `'nextButton'` |
 | 4 | 用第 1 节的点击规则 | `'ruleMatch'` |
-| 5 | 写 `rule: { type: 'input', pattern: /^(?=.*\S).{1,10}$/ },` | `'nextButton'` |
+| 5 | 写 `rule: { type: 'input', pattern: /\S/ },` | `'nextButton'` |
 | 6、7、8 | 在各自原有的 `rule: { ... }` 内加入 `type: 'radio',`，把键 `radioSelector` 改名为 `name`，右侧原有字符串和 `checked: true` 原样保留 | `'nextButton'` |
 
 现在搜 `stepButtonEnable` 和 `radioSelector`，`tips.ts` 中应各有零处。第 6、7、8 步各有一组 radio，每组使用自己的 `name`。最后一个对象的业务编号是 99，实际前进时仍按数组顺序走。
@@ -257,7 +238,7 @@ export type Steps = {
 
 ```ts
 import tips, { type Steps } from './tips';
-import { observeStepRule } from './step-progress';
+import { bindStepEvents } from './step-progress';
 ```
 
 > **练习 5 · 找到必须在运行时导入的名字**
@@ -355,7 +336,7 @@ if (steps[currentStep].advanceOn === 'nextButton') {
 
 ### 5.1 用 `bindProgress` 替换旧的 `buttonValidation`
 
-搜 `const buttonValidation =`。从这个声明开始，到 `const proceedToStep =` **上一段函数结尾的 `};`** 为止，整体替换为下面的函数。若两个声明之间已有旧版 `bindProgress`，一起替换。保留 `const proceedToStep =` 本身。
+在 `index.ts` 搜 `const bindProgress =`。如果项目还在用原版，就搜 `const buttonValidation =`。从找到的声明起，到 `const proceedToStep =` 前为止，换成下面这段，只保留一份 `bindProgress`。
 
 ```ts
 const bindProgress = (step: Steps): void => {
@@ -363,13 +344,10 @@ const bindProgress = (step: Steps): void => {
     throw new Error('第 ' + step.id + ' 步自动前进需要配置 rule');
   }
   ruleController = new AbortController();
-  const getTarget = (): HTMLElement | null =>
-    step.selector ? document.querySelector<HTMLElement>(step.selector) : null;
-
-  readCurrentRule = observeStepRule(step.rule, getTarget, ruleController.signal, (matched, userAction) => {
+  readCurrentRule = bindStepEvents(step.rule, step.selector, ruleController.signal, matched => {
     if (step.advanceOn === 'nextButton') {
       setNextEnabled(matched);
-    } else if (userAction && matched) {
+    } else if (matched) {
       proceedToStep(currentStep + 1);
     }
   });
@@ -392,7 +370,7 @@ const bindProgress = (step: Steps): void => {
 >
 > **要求**　在注释处加入 `previous.abort()`。触发一次事件后，数组应只有 `[5]`。
 
-`observeStepRule` 返回一个函数。手动步骤一进入就调用它，比如已有合格的预填值，按钮会立即亮。自动步骤只在本步的操作让条件成立时前进。自动步骤漏写 `rule` 时，错误信息会指出该步骤的 `id`。
+有「次へ」的步骤先读一次当前值，所以预填文字也按同一个正则判断。随后，`bindStepEvents` 把本步的判断结果传给 `bindProgress`。第 4 步点中目标就前进，第 5 步按结果启用或禁用按钮。
 
 ### 5.2 只在进入步骤时绑定一次
 
@@ -414,15 +392,15 @@ const bindProgress = (step: Steps): void => {
 > const log = [];
 > const render = () => log.push('显示');
 > const bind = () => log.push('绑定');
-> function enter() { render(); }
-> function resize() { render(); }
-> enter();
+> render();
+> bind();
+> function resize() { render(); bind(); }
 > resize();
 > resize();
 > console.log(log);
 > ```
 >
-> **要求**　只改 `enter`，让它在显示之后绑定一次。期望顺序是 `['显示', '绑定', '显示', '显示']`。
+> **要求**　删去 `resize` 中重复绑定的那次调用。期望顺序是 `['显示', '绑定', '显示', '显示']`。
 
 ### 5.3 替换「次へ」原来的点击监听
 
@@ -442,7 +420,7 @@ stepButton.addEventListener('click', () => {
 > ```js
 > let value = '山田';
 > let step = 5;
-> const canAdvance = () => value.length > 0;
+> const canAdvance = () => /\S/.test(value);
 > const wasValid = canAdvance();
 > value = '';
 > if (wasValid) step++;
