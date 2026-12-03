@@ -1,10 +1,13 @@
-type ChoiceRule = { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string };
-type ControlRule =
-  | { type: 'click'; target?: string }
-  | { type: 'input'; pattern: RegExp; target?: string }
-  | ChoiceRule;
+import {
+  bubbleSettings,
+  nextButtonColors,
+  type ChoiceRule,
+  type ControlRule,
+  type LegacyStepRule,
+  type StepRule,
+} from './tips';
 
-export type StepRule = ControlRule | { type: 'and' | 'or'; rules: StepRule[] };
+export type { StepRule } from './tips';
 
 export function bindStepEvents(
   rule: StepRule | undefined,
@@ -108,3 +111,167 @@ export function bindStepEvents(
   }
   return read;
 }
+
+type BubbleParts = { bubble: HTMLDivElement; arrow: HTMLSpanElement };
+
+function visibleTargetRect(target: HTMLElement, width: number, height: number) {
+  const rect = target.getBoundingClientRect();
+  let left = Math.max(0, rect.left);
+  let top = Math.max(0, rect.top);
+  let right = Math.min(width, rect.right);
+  let bottom = Math.min(height, rect.bottom);
+
+  // 内层面板可能已经把目标滚出去了，即使它的坐标还在窗口内。
+  for (let panel = target.parentElement; panel && panel !== document.documentElement; panel = panel.parentElement) {
+    const style = getComputedStyle(panel);
+    if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+    const bounds = panel.getBoundingClientRect();
+    if (style.overflowX !== 'visible') {
+      const scale = bounds.width / (panel.offsetWidth || 1);
+      const x = bounds.left + panel.clientLeft * scale;
+      left = Math.max(left, x);
+      right = Math.min(right, x + panel.clientWidth * scale);
+    }
+    if (style.overflowY !== 'visible') {
+      const scale = bounds.height / (panel.offsetHeight || 1);
+      const y = bounds.top + panel.clientTop * scale;
+      top = Math.max(top, y);
+      bottom = Math.min(bottom, y + panel.clientHeight * scale);
+    }
+  }
+  return left < right && top < bottom ? { left, top, right, bottom } : null;
+}
+
+export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): void {
+  const { clientWidth: width, clientHeight: height } = document.documentElement;
+  const rect = target && visibleTargetRect(target, width, height);
+  bubble.style.display = rect ? '' : 'none';
+  if (!rect) return;
+
+  const { tip, sideOrder } = bubbleSettings;
+  const space = { below: height - rect.bottom, left: rect.left, above: rect.top, right: width - rect.right };
+  let side: keyof typeof space = sideOrder[0];
+  for (const candidate of sideOrder) {
+    if (space[candidate] > space[side]) side = candidate;
+  }
+
+  // 气泡固定在视口上，目标、气泡、尖角都使用同一套坐标。
+  bubble.style.position = 'fixed';
+  const size = bubble.getBoundingClientRect();
+  const centerX = (rect.left + rect.right) / 2;
+  const centerY = (rect.top + rect.bottom) / 2;
+  let x = centerX - size.width / 2;
+  let y = centerY - size.height / 2;
+  let angle: number;
+  if (side === 'below') {
+    y = rect.bottom + tip;
+    angle = 0;
+  } else if (side === 'left') {
+    x = rect.left - size.width - tip;
+    angle = 90;
+  } else if (side === 'above') {
+    y = rect.top - size.height - tip;
+    angle = 180;
+  } else {
+    x = rect.right + tip;
+    angle = -90;
+  }
+  x = Math.max(0, Math.min(x, width - size.width));
+  y = Math.max(0, Math.min(y, height - size.height));
+  bubble.style.left = `${x}px`;
+  bubble.style.top = `${y}px`;
+
+  if (side === 'below' || side === 'above') {
+    arrow.style.left = `${centerX - x}px`;
+    arrow.style.top = side === 'below' ? '0' : '100%';
+  } else {
+    arrow.style.left = side === 'left' ? '100%' : '0';
+    arrow.style.top = `${centerY - y}px`;
+  }
+  arrow.style.transformOrigin = '50% 100%';
+  arrow.style.transform = `translate(-50%, -100%) rotate(${angle}deg)`;
+  arrow.style.display = 'block';
+}
+
+// 兼容独立旧练习的配置和入口。
+const findControl = (scope: Element | null, selector?: string): Element | null => {
+  if (scope === null || selector === undefined || scope.matches(selector)) {
+    return scope;
+  }
+  return scope.querySelector(selector);
+};
+
+const isCheckable = (control: EventTarget | null): control is HTMLInputElement =>
+  control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio');
+
+export const bindStepRule = (
+  rule: LegacyStepRule | undefined,
+  scopeSelector: string | undefined,
+  button: HTMLButtonElement,
+  signal: AbortSignal,
+): void => {
+  const clicked = new Set<LegacyStepRule>();
+
+  // 先给本次点击命中的每一条条件做标记。即使同一组的其他条件还没满足，这次点击也算数。
+  const rememberClick = (item: LegacyStepRule, scope: Element | null, path: EventTarget[]): void => {
+    if ('rules' in item) {
+      item.rules.forEach((child) => rememberClick(child, scope, path));
+    } else if (item.type === 'click') {
+      const control = findControl(scope, item.selector);
+      if (control !== null && path.includes(control)) {
+        clicked.add(item);
+      }
+    }
+  };
+
+  const matchesRule = (item: LegacyStepRule, scope: Element | null): boolean => {
+    switch (item.type) {
+      case 'and':
+        return item.rules.every((child) => matchesRule(child, scope));
+      case 'or':
+        return item.rules.some((child) => matchesRule(child, scope));
+      case 'click':
+        return clicked.has(item);
+      case 'radio': {
+        const selector = `input[type="radio"][name="${CSS.escape(item.name)}"]:checked`;
+        const selected = findControl(scope, selector);
+        return selected instanceof HTMLInputElement && selected.value !== '';
+      }
+      case 'checked': {
+        const input = findControl(scope, item.selector);
+        return isCheckable(input) && input.checked === item.checked;
+      }
+      case 'input': {
+        const input = findControl(scope, item.selector);
+        return input instanceof HTMLInputElement && input.value.search(item.pattern) !== -1;
+      }
+    }
+  };
+
+  const getScope = (): Element | null =>
+    scopeSelector ? document.querySelector(scopeSelector) : null;
+
+  const updateButton = (): void => {
+    const enabled = rule === undefined || matchesRule(rule, getScope());
+    button.disabled = !enabled;
+    button.style.backgroundColor = enabled ? nextButtonColors.enabled : nextButtonColors.disabled;
+  };
+
+  if (rule !== undefined) {
+    if (rule.type === 'click' || 'rules' in rule) {
+      document.addEventListener('click', event => {
+        const path = event.composedPath();
+        if (path.includes(button)) return;
+        rememberClick(rule, getScope(), path);
+        if (rule.type === 'click' || !isCheckable(event.target)) updateButton();
+      }, { capture: true, signal });
+    }
+    if (rule.type === 'input' || 'rules' in rule) {
+      document.addEventListener('input', updateButton, { signal });
+    }
+    if (rule.type === 'checked' || rule.type === 'radio' || 'rules' in rule) {
+      document.addEventListener('change', updateButton, { signal });
+    }
+  }
+  updateButton();
+};

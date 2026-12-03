@@ -26,16 +26,11 @@ advanceOn: 'ruleMatch',
 
 ## 2. 在 `tips.ts` 旁新建 `step-progress.ts`
 
-打开 `tips.ts` 所在的目录，新建 `step-progress.ts`。已有上一版教程文件时，选中它的全部内容，用下面整段替换并保存。点中目标时记下点击，输入或选择时读取控件的当前值。已用过前一版的项目也要替换第 4.1 节的导入和第 5.1 节的调用。
+在 `tips.ts` 旁打开或新建 `step-progress.ts`。把下面的导入合并到文件顶部，函数放在模块顶层。已有旧版时，只替换旧的规则类型声明和同名函数，保留项目里的其他方法。`ChoiceRule`、`ControlRule` 和 `StepRule` 的定义见第 3.1 节。
 
 ```ts
-type ChoiceRule = { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string };
-type ControlRule =
-  | { type: 'click'; target?: string }
-  | { type: 'input'; pattern: RegExp; target?: string }
-  | ChoiceRule;
-
-export type StepRule = ControlRule | { type: 'and' | 'or'; rules: StepRule[] };
+import type { ChoiceRule, ControlRule, StepRule } from './tips';
+export type { StepRule } from './tips';
 
 export function bindStepEvents(
   rule: StepRule | undefined,
@@ -163,10 +158,16 @@ export function bindStepEvents(
 
 截图原版的步骤类型在 `index.ts` 顶部。搜 `type Steps = {`，删除这段类型到配对的 `};`。保留 `const initialize =` 及以下内容。
 
-回到 `tips.ts`，找到 `const tips = {`。在它上面放下面这段。若已照旧笔记改过，删除原来的规则类型导入、旧的 `StepRule`、`LegacyStep` 和原 `export type Steps` 声明，用这段替换。其他项目导入照常保留。
+回到 `tips.ts`，找到 `const tips = {`。在它上面放下面这段。若已照旧笔记改过，将旧规则类型导入、同名类型和配置替换成下面这一份。已经放在 `step-progress.ts` 里的规则类型也迁到这里。其他项目导入照常保留。
 
 ```ts
-import type { StepRule } from './step-progress';
+export type ChoiceRule = { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string };
+export type ControlRule =
+  | { type: 'click'; target?: string }
+  | { type: 'input'; pattern: RegExp; target?: string }
+  | ChoiceRule;
+
+export type StepRule = ControlRule | { type: 'and' | 'or'; rules: StepRule[] };
 
 export type Steps = {
   id: number;
@@ -181,6 +182,11 @@ export type Steps = {
   isbubbleOnBelow?: boolean;
   advanceOn: 'nextButton' | 'ruleMatch';
   rule?: StepRule;
+};
+
+export const nextButtonColors = {
+  enabled: 'rgb(88 161 255)',
+  disabled: 'gray',
 };
 ```
 
@@ -230,15 +236,20 @@ export type Steps = {
 
 现在搜 `stepButtonEnable` 和 `radioSelector`，`tips.ts` 中应各有零处。第 6、7、8 步各有一组 radio，每组使用自己的 `name`。最后一个对象的业务编号是 99，实际前进时仍按数组顺序走。
 
-## 4. 在 `index.ts` 改按钮的显示位置
+## 4. 在 `step-progress.ts` 改按钮的显示位置
 
 ### 4.1 替换文件开头的导入
 
-搜 `import tips`，将教程涉及的 `tips` 和 `step-progress` 导入改成下面两行，各出现一次。`initialize` 里原有的 `const steps: Steps[] = [];` 会用到这个类型。
+按目录中的[文件分工](../phase-2-rules.md#文件分工)整体移动原项目的 `initialize` 和 `start`。在 `step-progress.ts` 顶部，将第 2 节的类型导入合并成下面这一行。`initialize` 读取原步骤，`start` 里的方法直接调用本文件的 `bindStepEvents`。
 
 ```ts
-import tips, { type Steps } from './tips';
-import { bindStepEvents } from './step-progress';
+import tips, { nextButtonColors, type ChoiceRule, type ControlRule, type StepRule, type Steps } from './tips';
+```
+
+已接入气泡篇时，在上面的 `./tips` 导入中保留 `bubbleSettings`。然后在原项目的 `index.ts` 入口导入 `initialize`，沿用原来的启动时机和调用参数。
+
+```ts
+import { initialize } from './step-progress';
 ```
 
 > **练习 5 · 找到必须在运行时导入的名字**
@@ -265,7 +276,7 @@ let readCurrentRule = (): boolean => false;
 
 const setNextEnabled = (enabled: boolean): void => {
   stepButton.disabled = !enabled;
-  stepButton.style.backgroundColor = enabled ? 'rgb(88 161 255)' : 'gray';
+  stepButton.style.backgroundColor = enabled ? nextButtonColors.enabled : nextButtonColors.disabled;
 };
 ```
 
@@ -332,11 +343,11 @@ if (steps[currentStep].advanceOn === 'nextButton') {
 >
 > **要求**　只改 `append` 左边的接收者，让输出从 `false true` 变成 `true false`。
 
-## 5. 在 `index.ts` 用当前步骤的规则决定如何推进
+## 5. 在 `step-progress.ts` 用当前步骤的规则决定如何推进
 
 ### 5.1 用 `bindProgress` 替换旧的 `buttonValidation`
 
-在 `index.ts` 搜 `const bindProgress =`。如果项目还在用原版，就搜 `const buttonValidation =`。从找到的声明起，到 `const proceedToStep =` 前为止，换成下面这段，只保留一份 `bindProgress`。
+在 `step-progress.ts` 的 `start` 里搜 `const bindProgress =`。如果项目还在用原版，就搜 `const buttonValidation =`。从找到的声明起，到 `const proceedToStep =` 前为止，换成下面这段，只保留一份 `bindProgress`。
 
 ```ts
 const bindProgress = (step: Steps): void => {
@@ -404,7 +415,7 @@ const bindProgress = (step: Steps): void => {
 
 ### 5.3 替换「次へ」原来的点击监听
 
-在 `index.ts` 底部搜 `stepButton.addEventListener('click'`，从这一行选到该监听自己的 `});`，整体换成下面这段。紧随其后的 `closeButton.addEventListener` 保持原样。
+在 `step-progress.ts` 的 `start` 里搜 `stepButton.addEventListener('click'`，从这一行选到该监听自己的 `});`，整体换成下面这段。紧随其后的 `closeButton.addEventListener` 保持原样。
 
 ```ts
 stepButton.addEventListener('click', () => {
