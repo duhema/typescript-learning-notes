@@ -42,6 +42,7 @@ export function observeStepRule(
   report: (matched: boolean, userAction: boolean) => void,
 ): () => boolean {
   if (!rule) return () => true;
+  const formChecks: Array<(form: HTMLFormElement) => boolean> = [];
 
   function listen(type: string, handler: (event: Event) => void, capture = false): void {
     window.addEventListener(type, handler, { capture, signal });
@@ -84,27 +85,32 @@ export function observeStepRule(
     }
 
     if (item.type === 'input') {
+      const textInput = (): HTMLInputElement | null => {
+        const field = target();
+        return field instanceof HTMLInputElement && field.type !== 'radio' && field.type !== 'checkbox'
+          ? field : null;
+      };
+      formChecks.push(form => textInput()?.form === form);
+
       let composing: EventTarget | null = null;
       listen('compositionstart', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         composing = event.target;
         publish(read(), false);
       });
       listen('compositionend', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         composing = null;
         publish(read(), true);
       });
       listen('input', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         if (event instanceof InputEvent && event.isComposing) composing = event.target;
         publish(read(), composing !== event.target);
       });
       return () => {
-        const input = target();
-        return input instanceof HTMLInputElement && input !== composing
-          && input.type !== 'radio' && input.type !== 'checkbox'
-          && input.value.search(item.pattern) !== -1;
+        const input = textInput();
+        return input !== null && input !== composing && input.value.search(item.pattern) !== -1;
       };
     }
 
@@ -117,6 +123,8 @@ export function observeStepRule(
       return fields.filter(field => field.type === item.type
         && (item.name === undefined || field.name === item.name));
     };
+
+    formChecks.push(form => inputs().some(input => input.form === form));
 
     listen('change', event => {
       const field = event.target;
@@ -140,7 +148,14 @@ export function observeStepRule(
 
   const read = watch(rule);
   let lastMatched = read();
-  listen('reset', () => afterEvent(false), true);
+  if (formChecks.length > 0) {
+    listen('reset', event => {
+      const form = event.target;
+      if (form instanceof HTMLFormElement && formChecks.some(check => check(form))) {
+        afterEvent(false);
+      }
+    }, true);
+  }
   return read;
 }
 ```
@@ -159,7 +174,7 @@ export function observeStepRule(
 >
 > **要求**　先运行，结果为 `false`。只替换 `console.log` 里的判断，用事件传播路径确认按钮在路径中。再点图标应输出 `true`。这两个元素无需加入页面。
 
-点击在捕获阶段记下命中的目标。即使页面随后更换了目标的 `active` 类，这次点击仍算数。下一帧读取最终状态后再通知引导。表单重置也要等浏览器恢复默认值。普通文本和选项分别在 `input`、`change` 事件里检查。
+点击在捕获阶段记下命中的目标。即使页面随后更换了目标的 `active` 类，这次点击仍算数。下一帧读取最终状态后再通知引导。本步检查的控件属于被重置的表单时，等浏览器恢复默认值再复查。普通文本和选项分别在 `input`、`change` 事件里检查。
 
 ## 3. 在 `tips.ts` 统一配置所有现有步骤
 

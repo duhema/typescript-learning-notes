@@ -43,6 +43,7 @@ export function observeStepRule(
   report: (matched: boolean, userAction: boolean) => void,
 ): () => boolean {
   if (!rule) return () => true;
+  const formChecks: Array<(form: HTMLFormElement) => boolean> = [];
 
   function listen(type: string, handler: (event: Event) => void, capture = false): void {
     window.addEventListener(type, handler, { capture, signal });
@@ -85,27 +86,32 @@ export function observeStepRule(
     }
 
     if (item.type === 'input') {
+      const textInput = (): HTMLInputElement | null => {
+        const field = target();
+        return field instanceof HTMLInputElement && field.type !== 'radio' && field.type !== 'checkbox'
+          ? field : null;
+      };
+      formChecks.push(form => textInput()?.form === form);
+
       let composing: EventTarget | null = null;
       listen('compositionstart', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         composing = event.target;
         publish(read(), false);
       });
       listen('compositionend', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         composing = null;
         publish(read(), true);
       });
       listen('input', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         if (event instanceof InputEvent && event.isComposing) composing = event.target;
         publish(read(), composing !== event.target);
       });
       return () => {
-        const input = target();
-        return input instanceof HTMLInputElement && input !== composing
-          && input.type !== 'radio' && input.type !== 'checkbox'
-          && input.value.search(item.pattern) !== -1;
+        const input = textInput();
+        return input !== null && input !== composing && input.value.search(item.pattern) !== -1;
       };
     }
 
@@ -118,6 +124,8 @@ export function observeStepRule(
       return fields.filter(field => field.type === item.type
         && (item.name === undefined || field.name === item.name));
     };
+
+    formChecks.push(form => inputs().some(input => input.form === form));
 
     listen('change', event => {
       const field = event.target;
@@ -141,7 +149,14 @@ export function observeStepRule(
 
   const read = watch(rule);
   let lastMatched = read();
-  listen('reset', () => afterEvent(false), true);
+  if (formChecks.length > 0) {
+    listen('reset', event => {
+      const form = event.target;
+      if (form instanceof HTMLFormElement && formChecks.some(check => check(form))) {
+        afterEvent(false);
+      }
+    }, true);
+  }
   return read;
 }
 ```
@@ -156,7 +171,7 @@ export function observeStepRule(
 >
 > **要求**　只改最后一行，让输入规则通过类型检查，正则要求恰好两个数字。应能接受 `'12'`，拒绝 `'123'`。
 
-在 `if (item.type === 'input')` 里找到 `listen('input', ...)`。打字、删除、粘贴都会触发 `input`。日文输入法还在组词时，本输入项暂时不通过，提交后再判断。每次验证都读当前 `.value`，因此清空和预填都能按同一个正则判定。
+在 `if (item.type === 'input')` 里找到 `listen('input', ...)`。打字、删除、粘贴都会触发 `input`。日文输入法还在组词时，本输入项暂时不通过，提交后再判断。每次验证都读当前 `.value`，因此清空和预填都能按同一个正则判定。重置当前文本框所属的表单，也会在浏览器恢复默认值后复查本步。
 
 ## 3. 分别修改第 6、7、8 步的单选组
 

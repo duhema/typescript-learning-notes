@@ -11,6 +11,7 @@ export function observeStepRule(
   report: (matched: boolean, userAction: boolean) => void,
 ): () => boolean {
   if (!rule) return () => true;
+  const formChecks: Array<(form: HTMLFormElement) => boolean> = [];
 
   function listen(type: string, handler: (event: Event) => void, capture = false): void {
     window.addEventListener(type, handler, { capture, signal });
@@ -53,27 +54,32 @@ export function observeStepRule(
     }
 
     if (item.type === 'input') {
+      const textInput = (): HTMLInputElement | null => {
+        const field = target();
+        return field instanceof HTMLInputElement && field.type !== 'radio' && field.type !== 'checkbox'
+          ? field : null;
+      };
+      formChecks.push(form => textInput()?.form === form);
+
       let composing: EventTarget | null = null;
       listen('compositionstart', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         composing = event.target;
         publish(read(), false);
       });
       listen('compositionend', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         composing = null;
         publish(read(), true);
       });
       listen('input', event => {
-        if (event.target !== target()) return;
+        if (event.target !== textInput()) return;
         if (event instanceof InputEvent && event.isComposing) composing = event.target;
         publish(read(), composing !== event.target);
       });
       return () => {
-        const input = target();
-        return input instanceof HTMLInputElement && input !== composing
-          && input.type !== 'radio' && input.type !== 'checkbox'
-          && input.value.search(item.pattern) !== -1;
+        const input = textInput();
+        return input !== null && input !== composing && input.value.search(item.pattern) !== -1;
       };
     }
 
@@ -86,6 +92,8 @@ export function observeStepRule(
       return fields.filter(field => field.type === item.type
         && (item.name === undefined || field.name === item.name));
     };
+
+    formChecks.push(form => inputs().some(input => input.form === form));
 
     listen('change', event => {
       const field = event.target;
@@ -109,6 +117,13 @@ export function observeStepRule(
 
   const read = watch(rule);
   let lastMatched = read();
-  listen('reset', () => afterEvent(false), true);
+  if (formChecks.length > 0) {
+    listen('reset', event => {
+      const form = event.target;
+      if (form instanceof HTMLFormElement && formChecks.some(check => check(form))) {
+        afterEvent(false);
+      }
+    }, true);
+  }
   return read;
 }
