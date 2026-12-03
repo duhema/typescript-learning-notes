@@ -9,6 +9,67 @@ import {
 
 export type { StepRule } from './tips';
 
+function inputsIn(target: Element) {
+  if (target instanceof HTMLInputElement) return [target];
+  return target.querySelectorAll('input');
+}
+
+function choiceMatches(rule: ChoiceRule, target: Element): boolean {
+  // selector 可以指向一个输入框，也可以指向整组的容器。
+  const inputs = inputsIn(target);
+  const wantChecked = rule.checked !== false;
+  let hasOption = false;
+  for (let i = 0; i < inputs.length; i++) {
+    const input = inputs[i];
+    // 空 value 是占位项，即使默认勾选也跳过。
+    if (input.type !== rule.type || input.value === '') continue;
+    if (rule.name !== undefined && input.name !== rule.name) continue;
+    hasOption = true;
+    if (input.checked) return wantChecked;
+  }
+  // 走到这里，所有有效项都未选。只有明确要求取消勾选的步骤才通过。
+  return hasOption && !wantChecked;
+}
+
+function sharesRadioGroup(target: Element, field: HTMLInputElement): boolean {
+  if (field.type !== 'radio' || !field.name) return false;
+  const inputs = inputsIn(target);
+  for (let i = 0; i < inputs.length; i++) {
+    const radio = inputs[i];
+    if (radio.type === 'radio' && radio.name === field.name && radio.form === field.form) return true;
+  }
+  return false;
+}
+
+function targetOf(item: ControlRule, stepSelector: string | undefined): Element | null {
+  // 组合条件可指定自己的控件，其余条件沿用这一步原有的 selector。
+  const selector = item.target ?? stepSelector;
+  return selector ? document.querySelector(selector) : null;
+}
+
+function matchesRule(item: StepRule, stepSelector: string | undefined, clicked: ControlRule[]): boolean {
+  if ('rules' in item) {
+    // AND 有一项失败就结束，OR 有一项成功就结束。
+    if (item.rules.length < 2) return false;
+    for (const child of item.rules) {
+      const passed = matchesRule(child, stepSelector, clicked);
+      if (item.type === 'and' && !passed) return false;
+      if (item.type === 'or' && passed) return true;
+    }
+    return item.type === 'and';
+  }
+  if (item.type === 'click') return clicked.includes(item);
+  const target = targetOf(item, stepSelector);
+  if (!target) return false;
+  if (item.type === 'input') {
+    if (!(target instanceof HTMLInputElement)) return false;
+    if (target.type === 'radio' || target.type === 'checkbox') return false;
+    // 找到匹配返回字符位置，找不到返回 -1。第 5 步的正则是 /\S/。
+    return target.value.search(item.pattern) >= 0;
+  }
+  return choiceMatches(item, target);
+}
+
 export function bindStepEvents(
   rule: StepRule | undefined,
   stepSelector: string | undefined,
@@ -17,96 +78,76 @@ export function bindStepEvents(
 ): () => boolean {
   if (!rule) return () => true;
 
-  function targetOf(item: ControlRule): Element | null {
-    const selector = item.target ?? stepSelector;
-    return selector ? document.querySelector(selector) : null;
-  }
+  // 只收集当前步骤列出的条件，下一步会重新绑定。
+  const clickRules: ControlRule[] = [];
+  const textRules: ControlRule[] = [];
+  const choiceRules: ChoiceRule[] = [];
+  const clicked: ControlRule[] = [];
 
-  function optionsOf(item: ChoiceRule): HTMLInputElement[] {
-    const target = targetOf(item);
-    if (!target) return [];
-    const fields = target instanceof HTMLInputElement
-      ? [target]
-      : Array.from(target.querySelectorAll('input'));
-    return fields.filter(field =>
-      field.type === item.type && (item.name === undefined || field.name === item.name)
-    );
-  }
-
-  const clicked = new Set<ControlRule>();
-  function matches(item: StepRule): boolean {
-    if ('rules' in item) {
-      if (item.rules.length < 2) return false;
-      return item.type === 'and' ? item.rules.every(matches) : item.rules.some(matches);
-    }
-    if (item.type === 'click') return clicked.has(item);
-    if (item.type === 'input') {
-      const input = targetOf(item);
-      if (!(input instanceof HTMLInputElement) || input.type === 'radio' || input.type === 'checkbox') return false;
-      return input.value.search(item.pattern) !== -1;
-    }
-    const options = optionsOf(item).filter(field => field.value !== '');
-    return options.length > 0 && options.some(field => field.checked) === (item.checked ?? true);
-  }
-
-  const read = () => matches(rule);
-  const controls: ControlRule[] = [];
   function collect(item: StepRule): void {
-    if ('rules' in item) item.rules.forEach(collect);
-    else controls.push(item);
+    if ('rules' in item) {
+      for (const child of item.rules) collect(child);
+      return;
+    }
+    if (item.type === 'click') clickRules.push(item);
+    else if (item.type === 'input') textRules.push(item);
+    else choiceRules.push(item);
   }
   collect(rule);
 
+  const read = () => matchesRule(rule, stepSelector, clicked);
   let lastResult = read();
   function check(): void {
     lastResult = read();
     onChange(lastResult);
   }
 
-  const textRules = controls.filter(item => item.type === 'input');
   if (textRules.length) {
     window.addEventListener('input', event => {
-      if (textRules.some(item => targetOf(item) === event.target)) check();
-    }, { signal });
-  }
-
-  const clickRules = controls.filter(item => item.type === 'click');
-  if (clickRules.length) {
-    // 先记下点中的目标。页面处理点击后，事件冒泡到 window 时再推进。
-    const targetClicks = new WeakSet<Event>();
-    window.addEventListener('click', event => {
-      const path = event.composedPath();
-      for (const item of clickRules) {
-        const target = targetOf(item);
-        if (target && path.includes(target)) {
-          clicked.add(item);
-          targetClicks.add(event);
+      for (const item of textRules) {
+        if (targetOf(item, stepSelector) === event.target) {
+          check();
+          return;
         }
       }
-    }, { capture: true, signal });
-    window.addEventListener('click', event => {
-      if (targetClicks.delete(event)) check();
     }, { signal });
   }
 
-  const choices = controls.filter((item): item is ChoiceRule =>
-    item.type === 'radio' || item.type === 'checkbox'
-  );
-  if (choices.length) {
+  if (choiceRules.length) {
     window.addEventListener('change', event => {
       const field = event.target;
       if (!(field instanceof HTMLInputElement)) return;
-      const groups = choices.map(optionsOf);
-      if (groups.some(group => group.includes(field))) {
-        check();
-        return;
+      for (const item of choiceRules) {
+        if (field.type !== item.type || (item.name !== undefined && field.name !== item.name)) continue;
+        const target = targetOf(item, stepSelector);
+        if (!target) continue;
+        // 浏览器也会因容器外的同组 radio 被选中而取消这里的勾选。
+        if (target.contains(field) || (sharesRadioGroup(target, field) && read() !== lastResult)) {
+          check();
+          return;
+        }
       }
-      // 目标以外的同组 radio 也能取消目标的选中状态。
-      if (field.type !== 'radio' || field.name === '') return;
-      const sameGroup = groups.some(group =>
-        group.some(option => option.type === 'radio' && option.name === field.name && option.form === field.form)
-      );
-      if (sameGroup && read() !== lastResult) check();
+    }, { signal });
+  }
+
+  if (clickRules.length) {
+    // 捕获时记住点中的目标。页面的点击处理可能会换掉这个按钮。
+    let matchedClick: Event | undefined;
+    window.addEventListener('click', event => {
+      for (const item of clickRules) {
+        const target = targetOf(item, stepSelector);
+        if (target && event.composedPath().includes(target)) {
+          if (!clicked.includes(item)) clicked.push(item);
+          matchedClick = event;
+        }
+      }
+    }, { capture: true, signal });
+    // 冒泡到 window 时页面已处理点击，这时才通知引导向前走。
+    window.addEventListener('click', event => {
+      if (event === matchedClick) {
+        matchedClick = undefined;
+        check();
+      }
     }, { signal });
   }
   return read;
@@ -115,58 +156,50 @@ export function bindStepEvents(
 type BubbleParts = { bubble: HTMLDivElement; arrow: HTMLSpanElement };
 type StepBubble = BubbleParts & { mask: SVGSVGElement };
 
-function visibleTargetRect(target: HTMLElement, width: number, height: number) {
-  const rect = target.getBoundingClientRect();
-  let left = Math.max(0, rect.left);
-  let top = Math.max(0, rect.top);
-  let right = Math.min(width, rect.right);
-  let bottom = Math.min(height, rect.bottom);
-
-  // 内层面板可能已经把目标滚出去了，即使它的坐标还在窗口内。
-  for (let panel = target.parentElement; panel && panel !== document.documentElement; panel = panel.parentElement) {
-    const style = getComputedStyle(panel);
-    if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
-    const bounds = panel.getBoundingClientRect();
-    if (style.overflowX !== 'visible') {
-      const scale = bounds.width / (panel.offsetWidth || 1);
-      const x = bounds.left + panel.clientLeft * scale;
-      left = Math.max(left, x);
-      right = Math.min(right, x + panel.clientWidth * scale);
-    }
-    if (style.overflowY !== 'visible') {
-      const scale = bounds.height / (panel.offsetHeight || 1);
-      const y = bounds.top + panel.clientTop * scale;
-      top = Math.max(top, y);
-      bottom = Math.min(bottom, y + panel.clientHeight * scale);
+function chooseSide(rect: DOMRect, size: DOMRect, width: number, height: number): string {
+  const { tip, sideOrder } = bubbleSettings;
+  if (size.width > width || size.height > height) return '';
+  const space = {
+    below: height - rect.bottom,
+    left: rect.left,
+    above: rect.top,
+    right: width - rect.right,
+  };
+  let side = '';
+  let largest = -1;
+  for (const candidate of sideOrder) {
+    const vertical = candidate === 'below' || candidate === 'above';
+    const needed = (vertical ? size.height : size.width) + tip;
+    // 严格大于才换边。相等时保留先遇到的方向，即下、左、上、右。
+    if (space[candidate] >= needed && space[candidate] > largest) {
+      side = candidate;
+      largest = space[candidate];
     }
   }
-  return left < right && top < bottom ? { left, top, right, bottom } : null;
+  return side;
 }
 
 export function positionBubble(target: HTMLElement | null, { bubble, arrow }: BubbleParts): 'placed' | 'no-space' | void {
   if (bubble.style.position !== 'fixed') bubble.style.position = 'fixed';
-  const { clientWidth: width, clientHeight: height } = document.documentElement;
-  const rect = target && visibleTargetRect(target, width, height);
-  if (!rect) {
+  const width = document.documentElement.clientWidth;
+  const height = document.documentElement.clientHeight;
+  // 目标和固定定位的气泡都用窗口坐标，滚动后直接重新读取。
+  const rect = target?.getBoundingClientRect();
+  if (!rect || rect.width === 0 || rect.height === 0 ||
+      rect.right <= 0 || rect.bottom <= 0 || rect.left >= width || rect.top >= height) {
     bubble.style.visibility = 'hidden';
     return;
   }
 
-  const { tip, sideOrder } = bubbleSettings;
   const size = bubble.getBoundingClientRect();
-  const space = { below: height - rect.bottom, left: rect.left, above: rect.top, right: width - rect.right };
-  let side: keyof typeof space | undefined;
-  for (const candidate of sideOrder) {
-    const vertical = candidate === 'below' || candidate === 'above';
-    const needed = (vertical ? size.height : size.width) + tip;
-    if (space[candidate] >= needed && (side === undefined || space[candidate] > space[side])) {
-      side = candidate;
-    }
-  }
-  if (side === undefined || size.width > width || size.height > height) return 'no-space';
+  const side = chooseSide(rect, size, width, height);
+  if (!side) return 'no-space';
 
-  const centerX = (rect.left + rect.right) / 2;
-  const centerY = (rect.top + rect.bottom) / 2;
+  const tip = bubbleSettings.tip;
+  // 尖角对准目标在窗口内露出的部分。
+  const centerX = (Math.max(0, rect.left) + Math.min(width, rect.right)) / 2;
+  const centerY = (Math.max(0, rect.top) + Math.min(height, rect.bottom)) / 2;
+  // 先居中并限制在窗口内。下面只改所选方向需要的那个坐标。
   let x = Math.max(0, Math.min(centerX - size.width / 2, width - size.width));
   let y = Math.max(0, Math.min(centerY - size.height / 2, height - size.height));
   let angle: number;
@@ -203,6 +236,7 @@ export function positionBubble(target: HTMLElement | null, { bubble, arrow }: Bu
 export function resizeBubble(box: HTMLElement, target: HTMLElement | null, parts: StepBubble): void {
   const { bubble, mask } = parts;
   if (bubble.parentNode === box) {
+    // 只有 resize 会调用这里，四边都放不下才清空遮罩。
     if (positionBubble(target, parts) === 'no-space') box.replaceChildren();
     return;
   }
@@ -213,85 +247,63 @@ export function resizeBubble(box: HTMLElement, target: HTMLElement | null, parts
   else bubble.remove();
 }
 
-// 兼容独立旧练习的配置和入口。
-const findControl = (scope: Element | null, selector?: string): Element | null => {
-  if (scope === null || selector === undefined || scope.matches(selector)) {
-    return scope;
-  }
-  return scope.querySelector(selector);
-};
-
-const isCheckable = (control: EventTarget | null): control is HTMLInputElement =>
-  control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio');
-
-export const bindStepRule = (
+// 旧练习沿用原入口和相对 selector。
+export function bindStepRule(
   rule: LegacyStepRule | undefined,
   scopeSelector: string | undefined,
   button: HTMLButtonElement,
   signal: AbortSignal,
-): void => {
-  const clicked = new Set<LegacyStepRule>();
+): void {
+  const clicked: LegacyStepRule[] = [];
 
-  // 先给本次点击命中的每一条条件做标记。即使同一组的其他条件还没满足，这次点击也算数。
-  const rememberClick = (item: LegacyStepRule, scope: Element | null, path: EventTarget[]): void => {
-    if ('rules' in item) {
-      item.rules.forEach((child) => rememberClick(child, scope, path));
-    } else if (item.type === 'click') {
-      const control = findControl(scope, item.selector);
-      if (control !== null && path.includes(control)) {
-        clicked.add(item);
-      }
-    }
-  };
-
-  const matchesRule = (item: LegacyStepRule, scope: Element | null): boolean => {
-    switch (item.type) {
-      case 'and':
-        return item.rules.every((child) => matchesRule(child, scope));
-      case 'or':
-        return item.rules.some((child) => matchesRule(child, scope));
-      case 'click':
-        return clicked.has(item);
-      case 'radio': {
-        const selector = `input[type="radio"][name="${CSS.escape(item.name)}"]:checked`;
-        const selected = findControl(scope, selector);
-        return selected instanceof HTMLInputElement && selected.value !== '';
-      }
-      case 'checked': {
-        const input = findControl(scope, item.selector);
-        return isCheckable(input) && input.checked === item.checked;
-      }
-      case 'input': {
-        const input = findControl(scope, item.selector);
-        return input instanceof HTMLInputElement && input.value.search(item.pattern) !== -1;
-      }
-    }
-  };
-
-  const getScope = (): Element | null =>
-    scopeSelector ? document.querySelector(scopeSelector) : null;
-
-  const updateButton = (): void => {
-    const enabled = rule === undefined || matchesRule(rule, getScope());
-    button.disabled = !enabled;
-    button.style.backgroundColor = enabled ? nextButtonColors.enabled : nextButtonColors.disabled;
-  };
-
-  if (rule !== undefined) {
-    if (rule.type === 'click' || 'rules' in rule) {
-      document.addEventListener('click', event => {
-        const path = event.composedPath();
-        if (path.includes(button)) return;
-        rememberClick(rule, getScope(), path);
-        if (rule.type === 'click' || !isCheckable(event.target)) updateButton();
-      }, { capture: true, signal });
-    }
-    if (rule.type === 'input' || 'rules' in rule) {
-      document.addEventListener('input', updateButton, { signal });
-    }
-    if (rule.type === 'checked' || rule.type === 'radio' || 'rules' in rule) {
-      document.addEventListener('change', updateButton, { signal });
-    }
+  function find(scope: Element | null, selector?: string): Element | null {
+    if (!scope || selector === undefined || scope.matches(selector)) return scope;
+    return scope.querySelector(selector);
   }
-  updateButton();
-};
+
+  function matches(item: LegacyStepRule, scope: Element | null, path: EventTarget[]): boolean {
+    if ('rules' in item) {
+      let passed = item.type === 'and';
+      for (const child of item.rules) {
+        // 一次点击可能同时命中两条条件，所以每条都读一次。
+        const result = matches(child, scope, path);
+        if (item.type === 'and' && !result) passed = false;
+        if (item.type === 'or' && result) passed = true;
+      }
+      return passed;
+    }
+    if (item.type === 'radio') {
+      const name = CSS.escape(item.name);
+      const input = find(scope, `input[type="radio"][name="${name}"]:checked`);
+      return input instanceof HTMLInputElement && input.value !== '';
+    }
+    const target = find(scope, item.selector);
+    if (item.type === 'click') {
+      if (target && path.includes(target) && !clicked.includes(item)) clicked.push(item);
+      return clicked.includes(item);
+    }
+    if (!(target instanceof HTMLInputElement)) return false;
+    if (item.type === 'input') return target.value.search(item.pattern) >= 0;
+    return (target.type === 'radio' || target.type === 'checkbox') && target.checked === item.checked;
+  }
+
+  function update(event?: Event): void {
+    const click = event?.type === 'click';
+    const path = click ? event.composedPath() : [];
+    if (path.includes(button)) return;
+    const scope = scopeSelector ? document.querySelector(scopeSelector) : null;
+    const passed = !rule || matches(rule, scope, path);
+    const field = event?.target;
+    if (click && rule && 'rules' in rule && field instanceof HTMLInputElement &&
+        (field.type === 'radio' || field.type === 'checkbox')) return;
+    button.disabled = !passed;
+    button.style.backgroundColor = passed ? nextButtonColors.enabled : nextButtonColors.disabled;
+  }
+
+  if (rule) {
+    if (rule.type === 'click' || 'rules' in rule) document.addEventListener('click', update, { capture: true, signal });
+    if (rule.type === 'input' || 'rules' in rule) document.addEventListener('input', update, { signal });
+    if (rule.type === 'checked' || rule.type === 'radio' || 'rules' in rule) document.addEventListener('change', update, { signal });
+  }
+  update();
+}

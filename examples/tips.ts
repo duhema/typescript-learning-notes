@@ -10,15 +10,15 @@ export type Steps = {
   id: number;
   title: string;
   message: string;
-  selector?: string;
+  selector?: string; // 本步原有的目标选择器。
   maskEnable: boolean;
   spotlightEnable: boolean;
   isbubbleOnLeft?: boolean;
   isbubbleOnRight?: boolean;
   isbubbleOnAbove?: boolean;
   isbubbleOnBelow?: boolean;
-  advanceOn: 'nextButton' | 'ruleMatch';
-  rule?: StepRule;
+  advanceOn: 'nextButton' | 'ruleMatch'; // 条件通过后，等按钮或自动前进。
+  rule?: StepRule; // 本步要检查的条件。说明步骤可以省略。
 };
 
 export const nextButtonColors = {
@@ -29,6 +29,7 @@ export const nextButtonColors = {
 export const bubbleSettings = {
   width: 'min(280px, calc(100vw - 24px))',
   tip: 8,
+  // 多个方向空间相等时，排在前面的方向优先。
   sideOrder: ['below', 'left', 'above', 'right'] as const,
 };
 
@@ -43,6 +44,7 @@ const tips = {
       selector: '#preview',
       maskEnable: true,
       spotlightEnable: true,
+      // 让页面先完成预览点击，再自动进入第 5 步。
       advanceOn: 'ruleMatch',
       rule: { type: 'click' },
     },
@@ -53,6 +55,7 @@ const tips = {
       selector: '#text',
       maskEnable: true,
       spotlightEnable: true,
+      // 正则达标只点亮「次へ」，点按钮后才进入第 6 步。
       advanceOn: 'nextButton',
       rule: { type: 'input', pattern: /\S/ },
     },
