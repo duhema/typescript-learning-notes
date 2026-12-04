@@ -1,9 +1,16 @@
-export type ChoiceRule = { type: 'radio' | 'checkbox'; name?: string; checked?: boolean; target?: string };
+export type ChoiceRule = {
+  type: 'radio' | 'checkbox';
+  name?: string; // 一个容器里有多组时，只查这个 name。
+  checked?: boolean; // 默认要求至少勾一个有值的选项。写 false 表示要求全部取消。
+  target?: string; // 只指定这一条条件的控件。省略时沿用本步的 selector。
+};
+
 export type ControlRule =
   | { type: 'click'; target?: string }
   | { type: 'input'; pattern: RegExp; target?: string }
   | ChoiceRule;
 
+// 只有当前步骤明确列出多条条件时，才用 and 或 or 组合它们。
 export type StepRule = ControlRule | { type: 'and' | 'or'; rules: StepRule[] };
 
 export type Steps = {

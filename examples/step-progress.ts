@@ -1,156 +1,151 @@
 import {
   bubbleSettings,
   nextButtonColors,
-  type ChoiceRule,
-  type ControlRule,
   type LegacyStepRule,
   type StepRule,
 } from './tips';
 
 export type { StepRule } from './tips';
 
-function inputsIn(target: Element) {
-  if (target instanceof HTMLInputElement) return [target];
-  return target.querySelectorAll('input');
-}
+export function observeStepRule(
+  rule: StepRule | undefined,
+  getStepTarget: () => HTMLElement | null,
+  signal: AbortSignal,
+  report: (matched: boolean, userAction: boolean) => void,
+): () => boolean {
+  if (!rule) return () => true; // 纯说明步骤可以直接点「次へ」。
 
-function choiceMatches(rule: ChoiceRule, target: Element): boolean {
-  // selector 可以指向一个输入框，也可以指向整组的容器。
-  const inputs = inputsIn(target);
-  const wantChecked = rule.checked !== false;
-  let hasOption = false;
-  for (let i = 0; i < inputs.length; i++) {
-    const input = inputs[i];
-    // 空 value 是占位项，即使默认勾选也跳过。
-    if (input.type !== rule.type || input.value === '') continue;
-    if (rule.name !== undefined && input.name !== rule.name) continue;
-    hasOption = true;
-    if (input.checked) return wantChecked;
-  }
-  // 走到这里，所有有效项都未选。只有明确要求取消勾选的步骤才通过。
-  return hasOption && !wantChecked;
-}
-
-function sharesRadioGroup(target: Element, field: HTMLInputElement): boolean {
-  if (field.type !== 'radio' || !field.name) return false;
-  const inputs = inputsIn(target);
-  for (let i = 0; i < inputs.length; i++) {
-    const radio = inputs[i];
-    if (radio.type === 'radio' && radio.name === field.name && radio.form === field.form) return true;
-  }
-  return false;
-}
-
-function targetOf(item: ControlRule, stepSelector: string | undefined): Element | null {
-  // 组合条件可指定自己的控件，其余条件沿用这一步原有的 selector。
-  const selector = item.target ?? stepSelector;
-  return selector ? document.querySelector(selector) : null;
-}
-
-function matchesRule(item: StepRule, stepSelector: string | undefined, clicked: ControlRule[]): boolean {
-  if ('rules' in item) {
-    // AND 有一项失败就结束，OR 有一项成功就结束。
-    if (item.rules.length < 2) return false;
-    for (const child of item.rules) {
-      const passed = matchesRule(child, stepSelector, clicked);
-      if (item.type === 'and' && !passed) return false;
-      if (item.type === 'or' && passed) return true;
+  const controls: StepRule[] = []; // 只装本步配置的控件条件。
+  const clicked: StepRule[] = []; // 切步后重新开始记。
+  // 监听需要知道有哪些控件。下面的 passes 仍按配置里的 AND／OR 分组判断。
+  function collect(item: StepRule): void {
+    if ('rules' in item) {
+      for (const child of item.rules) collect(child);
+    } else {
+      controls.push(item);
     }
-    return item.type === 'and';
   }
-  if (item.type === 'click') return clicked.includes(item);
-  const target = targetOf(item, stepSelector);
-  if (!target) return false;
-  if (item.type === 'input') {
-    if (!(target instanceof HTMLInputElement)) return false;
-    if (target.type === 'radio' || target.type === 'checkbox') return false;
-    // 找到匹配返回字符位置，找不到返回 -1。第 5 步的正则是 /\S/。
-    return target.value.search(item.pattern) >= 0;
+  collect(rule);
+
+  function targetOf(selector?: string): HTMLElement | null {
+    if (selector === undefined) return getStepTarget();
+    return document.querySelector<HTMLElement>(selector);
   }
-  return choiceMatches(item, target);
+
+  // 本步的 selector 可以指向一个输入框，也可以指向整组的容器。
+  function optionsFor(target: HTMLElement | null, type: string, name?: string): HTMLInputElement[] {
+    const options: HTMLInputElement[] = [];
+    if (!target) return options;
+    const inputs = target instanceof HTMLInputElement ? [target] : target.querySelectorAll('input');
+    for (let i = 0; i < inputs.length; i++) {
+      const input = inputs[i];
+      if (input.type !== type) continue;
+      if (name !== undefined && input.name !== name) continue;
+      options.push(input);
+    }
+    return options;
+  }
+
+  // 只回答“本步现在通过了吗”。改按钮和切步由 index.ts 决定。
+  function passes(item: StepRule): boolean {
+    if ('rules' in item) {
+      if (item.rules.length < 2) return false;
+      for (const child of item.rules) {
+        const matched = passes(child);
+        if (item.type === 'and' && !matched) return false;
+        if (item.type === 'or' && matched) return true;
+      }
+      return item.type === 'and';
+    }
+    if (item.type === 'click') return clicked.includes(item);
+    const target = targetOf(item.target);
+    if (item.type === 'input') {
+      if (!(target instanceof HTMLInputElement)) return false;
+      if (target.type === 'radio' || target.type === 'checkbox') return false;
+      return target.value.search(item.pattern) !== -1; // 找到时返回字符位置，找不到返回 -1。
+    }
+    let hasOption = false;
+    for (const option of optionsFor(target, item.type, item.name)) {
+      if (option.value === '') continue; // 空 value 是占位项。
+      hasOption = true;
+      if (option.checked) return item.checked !== false;
+    }
+    // 有有效选项、而且都没勾，才满足显式的 checked: false。
+    return hasOption && item.checked === false;
+  }
+
+  const read = () => passes(rule);
+  let lastMatched = read();
+  function notify(matched = read()): void {
+    lastMatched = matched;
+    report(matched, true);
+  }
+
+  window.addEventListener('input', event => {
+    for (const item of controls) {
+      if (item.type === 'input' && targetOf(item.target) === event.target) {
+        notify();
+        return;
+      }
+    }
+  }, { signal });
+
+  window.addEventListener('change', event => {
+    const field = event.target;
+    if (!(field instanceof HTMLInputElement)) return;
+    for (const item of controls) {
+      if (item.type !== 'radio' && item.type !== 'checkbox') continue;
+      if (field.type !== item.type) continue;
+      if (item.name !== undefined && field.name !== item.name) continue;
+      const options = optionsFor(targetOf(item.target), item.type, item.name);
+      if (options.includes(field)) {
+        notify();
+        return;
+      }
+      // 同一表单的同名 radio 在容器外被选，也可能使本组选项取消。
+      if (field.type !== 'radio' || !field.name) continue;
+      for (const option of options) {
+        if (option.name !== field.name || option.form !== field.form) continue;
+        const matched = read();
+        if (matched !== lastMatched) {
+          notify(matched);
+          return;
+        }
+        break;
+      }
+    }
+  }, { signal });
+
+  let pendingClick: Event | undefined;
+  function finishClick(event: Event): void {
+    if (event !== pendingClick || signal.aborted) return;
+    pendingClick = undefined;
+    notify();
+  }
+  window.addEventListener('click', event => {
+    for (const item of controls) {
+      if (item.type !== 'click') continue;
+      const target = targetOf(item.target);
+      if (!target || !event.composedPath().includes(target)) continue; // 点目标里的图标也算。
+      if (!clicked.includes(item)) clicked.push(item);
+      pendingClick = event;
+    }
+    // 页面可能先换掉目标或阻止冒泡。两种情况都只完成这次点击一次。
+    if (pendingClick === event) window.setTimeout(() => finishClick(event), 0);
+  }, { capture: true, signal });
+  window.addEventListener('click', finishClick, { signal });
+  return read;
 }
 
+// 之前使用选择器字符串的示例也共用上面的判断。
 export function bindStepEvents(
   rule: StepRule | undefined,
   stepSelector: string | undefined,
   signal: AbortSignal,
   onChange: (matched: boolean) => void,
 ): () => boolean {
-  if (!rule) return () => true;
-
-  // 只收集当前步骤列出的条件，下一步会重新绑定。
-  const clickRules: ControlRule[] = [];
-  const textRules: ControlRule[] = [];
-  const choiceRules: ChoiceRule[] = [];
-  const clicked: ControlRule[] = [];
-
-  function collect(item: StepRule): void {
-    if ('rules' in item) {
-      for (const child of item.rules) collect(child);
-      return;
-    }
-    if (item.type === 'click') clickRules.push(item);
-    else if (item.type === 'input') textRules.push(item);
-    else choiceRules.push(item);
-  }
-  collect(rule);
-
-  const read = () => matchesRule(rule, stepSelector, clicked);
-  let lastResult = read();
-  function check(): void {
-    lastResult = read();
-    onChange(lastResult);
-  }
-
-  if (textRules.length) {
-    window.addEventListener('input', event => {
-      for (const item of textRules) {
-        if (targetOf(item, stepSelector) === event.target) {
-          check();
-          return;
-        }
-      }
-    }, { signal });
-  }
-
-  if (choiceRules.length) {
-    window.addEventListener('change', event => {
-      const field = event.target;
-      if (!(field instanceof HTMLInputElement)) return;
-      for (const item of choiceRules) {
-        if (field.type !== item.type || (item.name !== undefined && field.name !== item.name)) continue;
-        const target = targetOf(item, stepSelector);
-        if (!target) continue;
-        // 浏览器也会因容器外的同组 radio 被选中而取消这里的勾选。
-        if (target.contains(field) || (sharesRadioGroup(target, field) && read() !== lastResult)) {
-          check();
-          return;
-        }
-      }
-    }, { signal });
-  }
-
-  if (clickRules.length) {
-    // 捕获时记住点中的目标。页面的点击处理可能会换掉这个按钮。
-    let matchedClick: Event | undefined;
-    window.addEventListener('click', event => {
-      for (const item of clickRules) {
-        const target = targetOf(item, stepSelector);
-        if (target && event.composedPath().includes(target)) {
-          if (!clicked.includes(item)) clicked.push(item);
-          matchedClick = event;
-        }
-      }
-    }, { capture: true, signal });
-    // 冒泡到 window 时页面已处理点击，这时才通知引导向前走。
-    window.addEventListener('click', event => {
-      if (event === matchedClick) {
-        matchedClick = undefined;
-        check();
-      }
-    }, { signal });
-  }
-  return read;
+  const getTarget = () => stepSelector ? document.querySelector<HTMLElement>(stepSelector) : null;
+  return observeStepRule(rule, getTarget, signal, onChange);
 }
 
 type BubbleParts = { bubble: HTMLDivElement; arrow: HTMLSpanElement };
