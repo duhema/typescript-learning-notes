@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>第三阶段 · 操作引导</title>
+</head>
+<body>
+  <h1>设置页面</h1>
+  <button type="button" data-demo-tutorial-start><span>开始引导</span></button>
+  <button type="button" id="save">保存设置</button>
+  <p id="status" role="status"></p>
+
+  <script type="module">
+    import { setTutorial } from './step-progress.js';
+    setTutorial();
+
+    // 这是宿主页面自己的按钮。引导打开、关闭以后，它都可以照常工作。
+    document.getElementById('save').addEventListener('click', () => {
+      document.getElementById('status').textContent = '已保存';
+    });
+  </script>
+</body>
+</html>
