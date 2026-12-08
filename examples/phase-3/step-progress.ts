@@ -1,7 +1,9 @@
 import { tutorialTips } from './tips.js';
 
-// 只在引导运行期间有值。面板和监听都属于这一轮。
-let current: { panel: HTMLElement; events: AbortController } | undefined;
+// 面板在页面上，就表示这一轮正在运行。
+function findPanel(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-demo-tutorial-panel]');
+}
 
 export function isTutorialPage(href: string): boolean {
   const page = new URL(href);
@@ -23,24 +25,22 @@ export function setTutorial(): () => void {
 function onStartClick(event: MouseEvent): void {
   const element = event.target;
   if (!(element instanceof Element) || !element.closest(tutorialTips.startSelector)) return;
-  if (current || !isTutorialPage(window.location.href)) return;
-  startTutorial();
+  if (!isTutorialPage(window.location.href) || findPanel()) return;
+  startTutorial(endTutorial);
 }
 
 // Start 创建本轮的面板，步骤编号从头开始。
-function startTutorial(): void {
+function startTutorial(endRun: () => void): void {
   const panel = document.createElement('section');
   panel.dataset.demoTutorialPanel = '';
   panel.setAttribute('aria-label', tutorialTips.panelLabel);
-  const events = new AbortController();
-  current = { panel, events };
 
   const message = document.createElement('p');
   const next = document.createElement('button');
-  const close = document.createElement('button');
+  const closeButton = document.createElement('button');
   next.type = 'button';
-  close.type = 'button';
-  close.textContent = tutorialTips.close;
+  closeButton.type = 'button';
+  closeButton.textContent = tutorialTips.close;
   let index = 0;
   const last = tutorialTips.messages.length - 1;
 
@@ -49,25 +49,32 @@ function startTutorial(): void {
     next.textContent = index === last ? tutorialTips.finish : tutorialTips.next;
   }
 
-  next.addEventListener('click', () => {
+  // 这是本轮自己创建的面板。两个按钮的点击都由面板接收。
+  panel.onclick = event => {
+    const target = event.target;
+    if (!(target instanceof Node) || !panel.isConnected) return;
+    if (closeButton.contains(target)) {
+      endRun();
+      return;
+    }
+    if (!next.contains(target)) return;
     if (index === last) {
-      endTutorial();
+      endRun();
       return;
     }
     index++;
     showStep();
-  }, { signal: events.signal });
-  close.addEventListener('click', endTutorial, { signal: events.signal });
+  };
 
   showStep();
-  panel.append(message, next, close);
+  panel.append(message, next, closeButton);
   document.body.append(panel);
 }
 
-// 「終了」和「閉じる」共用 End。清掉本轮，页面上的启动按钮可以再次使用。
+// 「終了」、「閉じる」和宿主主动结束都使用这里。
 export function endTutorial(): void {
-  if (!current) return;
-  current.events.abort();
-  current.panel.remove();
-  current = undefined;
+  const panel = findPanel();
+  if (!panel) return;
+  panel.onclick = null;
+  panel.remove();
 }

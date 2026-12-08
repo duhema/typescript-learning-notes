@@ -24,7 +24,11 @@
 
 **登记动作和执行动作发生在两个时刻。** 写 `start(tips.steps)`，程序走到这里就运行引导。写 `button.addEventListener('click', () => start(tips.steps))`，程序走到这里先记下要做的事。用户之后点了按钮，才执行回调里的启动调用。
 
-启动入口是「打开整套引导」的按钮。它可以早已存在于宿主网页上。真正启动后，第一步怎么显示、之后怎么前进，都交给你已经写好的 `start`。正在运行时再次点入口，应继续当前这一轮，因此用一个布尔值记录“引导已打开”。
+启动入口是「打开整套引导」的按钮。它可以早已存在于宿主网页上。真正启动后，第一步怎么显示、之后怎么前进，都交给你已经写好的 `start`。
+
+**为什么在 `close()` 里给 `start` 的参数赋值会出问题？** 假设调用方传入的是布尔值 `open`。调用 `start` 时，形参得到的是那一刻的 `true` 或 `false`。`close` 即使写在 `start` 里面，给这个形参写 `open = false` 也只会改到形参。调用方保存的值仍然是原值。普通 TypeScript 允许给普通布尔形参重新赋值，项目的检查规则还可能直接把这行标成错误。
+
+如果调用方需要知道“这一轮已经关了”，可以在调用时把一个函数传给 `start`。这个函数留到关闭时执行，名字叫 `onClosed`。`close()` 清理完自己的资源就调用它，具体怎么更新状态由保存状态的调用方负责。
 
 ### End · 结束时该清掉什么，又为什么还能再开？
 
@@ -83,26 +87,37 @@ if (isTutorialPage(window.location.href)) {
 
 ## 三、Set 通了以后，再接 Start 和 End
 
-### Start · 用指定按钮触发现有的 start
+### Start · 按你的接法，把关闭通知传给 start
 
-在 `index.ts` 顶部的 `./tips` 导入里加入 `tutorialTips`，并在函数外声明运行状态。这样启动入口和原来的 `cleanUp` 都能访问同一个值。项目若已有等价的运行状态，就沿用它。
+**先改一个参数。** 在引导原来的 `start` 声明里，找到你加来传开关的布尔形参，原位置改成 `onClosed?: () => void`。保留原来的步骤参数和其他参数。下面按原有的箭头函数写法列出声明第一行，只覆盖这一行，后面接你已有的函数体。`?` 让原来只传步骤的调用仍然有效。
 
 ```ts
-import { tutorialTips } from './tips'; // 合入已有导入时，每个名字只出现一次。
-
-let tutorialOpen = false;
+const start = (steps: Steps[], onClosed?: () => void): void => {
 ```
 
-原来随页面自动启动的项目，在页面初始化时只执行一次的位置，**用下面整段替换刚才验证 Set 的 `if` 块**。`closest` 会从实际点中的元素向上找，即使点在启动按钮里的图标上，也能认出这个按钮。若启动按钮已有自己的点击监听，只把 `launchFromPage` 中的判断和启动调用合进原回调，入口只登记一次。
+这行适用于原布尔参数只给 `close` 写回的情况。如果 `start` 里还有地方要读取这个布尔值，就保留它作只读输入，把 `onClosed` 加在它后面，调用时写 `start(tips.steps, open, () => setOpen(false))`。
+
+**再改调用方。** 在 `index.ts` 顶部把 `tutorialTips` 合入已有的 `./tips` 导入。下面整段放在**原有的页面初始化函数内部**，替换刚才验证 Set 的 `if` 块。这里的 `open` 只属于这次初始化。若之前为这篇教程在文件顶部新增了 `tutorialOpen`，可以删掉那份重复开关。如果宿主已经提供了读取和更新状态的方法，就直接用它们，点击时读取当前值。
 
 ```ts
+// 放在已有的 initialize() 内部，页面安装启动入口时执行一次。
+let open = false;
+function setOpen(value: boolean): void {
+  open = value;
+}
+
 function launchFromPage(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element) || !target.closest(tutorialTips.startSelector)) return;
-  if (tutorialOpen || !isTutorialPage(window.location.href)) return;
+  if (open || !isTutorialPage(window.location.href)) return;
 
-  tutorialOpen = true; // 本轮运行中，再点入口也只显示一个引导。
-  start(tips.steps);   // 真正的启动调用只留在这里。
+  setOpen(true);
+  try {
+    start(tips.steps, () => setOpen(false)); // 把函数交给 start，关闭时才执行。
+  } catch (error) {
+    setOpen(false); // 启动调用抛错时，入口也能恢复。
+    throw error;
+  }
 }
 
 if (isTutorialPage(window.location.href)) {
@@ -110,22 +125,59 @@ if (isTutorialPage(window.location.href)) {
 }
 ```
 
-现在刷新允许页面，页面会等待。点旁边的普通按钮，引导继续等待。点指定入口，原来的第一步才出现。点击时再检查一次 URL，可以应对网页在同一个标签页里已切换路径的情况。若宿主从别的路径首次切入允许页面，在该页初始化时登记入口即可。
+看调用点的第二个参数。`() => setOpen(false)` 会等到本轮关闭才更新外层的值。若写成 `setOpen(false)`，这一行会立即执行更新。现有启动按钮若已经有点击监听，把上面的判断和启动调用合入原回调，入口只登记一次。
 
-### End · 把已有的 cleanUp 接到两个出口
+### End · 在你现有的 close 里调用回调
 
-在 `index.ts` 搜 `const cleanUp =`。确认关闭按钮和最后一步完成都会调用它。下面是原接法涉及的清理行。已有的行只核对，保留项目中其他清理，在末尾补上恢复空闲的那一行。
+在 `start` 内搜实际用来关闭引导的 `close` 或 `cleanUp`。删掉原先给布尔形参写 `false` 的那一行。在本轮监听解除、`box.remove()` 执行之后，加上 `onClosed?.();`。若 `close()` 最终会调用 `cleanUp()`，就把通知放在这个共同出口一次。「閉じる」和最后一步的「終了」都走这里。
 
 ```ts
-ruleController?.abort(); // 结束用这个 signal 注册的本步监听。
+// 原有 cleanUp() 的收尾。项目里的其他清理仍在原位置。
+ruleController?.abort();
 window.removeEventListener('resize', handleResize);
-window.removeEventListener('scroll', handleScroll, true); // 与注册时的捕获参数相同。
-box.remove();            // 移除本轮引导自己的容器。
-tutorialOpen = false;    // 下一次点击入口可以开始新的一轮。
+window.removeEventListener('scroll', handleScroll, true);
+box.remove();
+onClosed?.(); // 调用 start 收到的函数，通知调用方更新它自己的状态。
 ```
 
-手动移除监听时，事件名、回调函数和捕获设置要与登记时一致。如果其他本轮监听已绑定到一个 `AbortController`，在这里结束对应的控制器即可。页面的 `launchFromPage` 一直留到宿主卸载整项引导功能时再移除。
+这里的 `onClosed?.()` 表示“有传回调就调用”。手动移除本轮监听时，事件名、回调和捕获设置与登记时一致。页面的启动监听继续等待下一次点击。宿主卸载整项引导功能时，再用 `document.removeEventListener('click', launchFromPage)` 解除入口监听。
 
-**最后亲手走两次。** 第一次打开引导，中途点「閉じる」，再点原入口，应回到第一步。第二次走到最后点「終了」，再点同一个入口，也应回到第一步。这两条路径都只出现一个引导，宿主原有按钮照常工作，第三阶段就接通了。
+**最后亲手走两次。** 第一次打开引导，中途点「閉じる」，再点原入口，应回到第一步。第二次走到最后点「終了」，再点同一个入口，也应回到第一步。两条路径都只出现一个引导。
 
-需要对照完整文件时，可以查看已运行验证过的独立示例。[公开示例源码](../examples/phase-3/) · [逐文件示例与运行命令](https://github.com/duhema/typescript-learning-notes/blob/ce2ec6e9d4244b69097dfeadbe95b49310c0785d/notes/phase-3-set-start-end.md)
+<details>
+<summary>只用引导容器判断是否已打开的接法</summary>
+
+如果没有其他界面需要显示“引导已打开”，可以沿用原来的 `start(tips.steps)` 和 `cleanUp()`。前提是启动时会同步挂上引导自己的 `box`，关闭或完成时会执行 `box.remove()`。
+
+1. 在 `start` 里搜创建 `box` 的那一行。在创建后、挂到页面前，给这个容器加下面的标记。标记跟随整轮引导，窗口缩放时清空 `box` 的子元素也不会影响它。
+2. 在 `launchFromPage` 中保留“点中指定按钮”和 URL 判断。在这两项通过后，使用下面的容器判断和启动调用。采用这一接法时，之前为开关新增的布尔变量、读写和关闭通知都可以去掉。
+
+下面这行放在创建 `box` 之后。
+
+```ts
+box.setAttribute('data-demo-tutorial-panel', '');
+```
+
+下面两行放在入口的点击回调中。
+
+```ts
+if (document.querySelector('[data-demo-tutorial-panel]')) return;
+start(tips.steps);
+```
+
+这个标记只放在引导创建的容器上。已有唯一标记能标识同一轮容器时，可以直接查询项目原来的标记。结束时 `box.remove()` 会连同标记一起移除，下一次点击自然能重开。仓库里的独立示例使用这种接法。[完整的公开示例](../examples/phase-3/step-progress.ts)
+
+</details>
+
+<details>
+<summary>运行第三阶段的公开示例</summary>
+
+在仓库根目录执行以下命令，然后打开 `http://localhost:8000/index.html`。
+
+```sh
+cd examples/phase-3
+npx --yes --package typescript@5.9.3 tsc --strict --target ES2020 --module ES2020 tips.ts step-progress.ts
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+</details>
